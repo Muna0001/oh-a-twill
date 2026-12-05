@@ -58,8 +58,8 @@ function png(W, H, colorAt) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** A fine black and white checkerboard: more detail than any frame loom can weave. */
-const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: png(480, 480, (x, y) => ((x >> 1) + (y >> 1)) % 2 ? [250, 250, 250] : [20, 20, 20]) };
+/** A fine black and white checkerboard (3 px squares): more detail than any frame loom can weave. */
+const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: png(480, 480, (x, y) => (Math.floor(x / 3) + Math.floor(y / 3)) % 2 ? [250, 250, 250] : [20, 20, 20]) };
 
 const warpsField = (page) => page.getByRole('textbox', { name: 'Number of warp threads' }).locator('visible=true').first();
 const howText = async (page) => (await visibleTestId(page, 'picture-how').innerText()).replace(/\s+/g, ' ');

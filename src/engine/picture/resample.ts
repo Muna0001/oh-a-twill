@@ -154,42 +154,59 @@ export function boxBlur(src: Float32Array, W: number, H: number, r: number, pass
 export function bilateral(lab: Float32Array, W: number, H: number, r: number, sigmaE: number, guide: Float32Array = lab): Float32Array {
   const out = new Float32Array(W * H * 3);
   const ss = M.max(0.5, r / 2);
-  const spatial = new Float32Array((2 * r + 1) * (2 * r + 1));
-  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) spatial[(dy + r) * (2 * r + 1) + dx + r] = M.exp(-(dx * dx + dy * dy) / (2 * ss * ss));
+  // Weights are rounded to float32 (as they always were) but held as float64, like the
+  // pixels below: the arithmetic is unchanged and reading doubles is faster.
+  const spatial = new Float64Array((2 * r + 1) * (2 * r + 1));
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) spatial[(dy + r) * (2 * r + 1) + dx + r] = M.fround(M.exp(-(dx * dx + dy * dy) / (2 * ss * ss)));
   const inv = 1 / (2 * sigmaE * sigmaE);
   // exp(-d² / 2σ²) tabulated over d² in steps of σ²/64 up to 9σ² (beyond that, weight ~ 0).
   const steps = 64;
-  const table = new Float32Array(9 * steps + 1);
-  for (let i = 0; i < table.length; i++) table[i] = M.exp(-(i / steps) * sigmaE * sigmaE * inv);
+  const table = new Float64Array(9 * steps + 1);
+  for (let i = 0; i < table.length; i++) table[i] = M.fround(M.exp(-(i / steps) * sigmaE * sigmaE * inv));
   const scale = steps / (sigmaE * sigmaE);
+  const tmax = table.length - 1;
+  const side = 2 * r + 1;
+  const same = guide === lab;
+  // Exact float64 copies of the float32 input.
+  const src = new Float64Array(lab);
+  const gd = same ? src : new Float64Array(guide);
   for (let y = 0; y < H; y++) {
-    const y0 = M.max(0, y - r);
-    const y1 = M.min(H - 1, y + r);
+    const y0 = y - r > 0 ? y - r : 0;
+    const y1 = y + r < H - 1 ? y + r : H - 1;
     for (let x = 0; x < W; x++) {
-      const x0 = M.max(0, x - r);
-      const x1 = M.min(W - 1, x + r);
+      const x0 = x - r > 0 ? x - r : 0;
+      const x1 = x + r < W - 1 ? x + r : W - 1;
       const o = (y * W + x) * 3;
-      const L = guide[o];
-      const A = guide[o + 1];
-      const B = guide[o + 2];
+      const L = gd[o];
+      const A = gd[o + 1];
+      const B = gd[o + 2];
       let sw = 0;
       let sL = 0;
       let sA = 0;
       let sB = 0;
       for (let yy = y0; yy <= y1; yy++) {
-        const srow = (yy - y + r) * (2 * r + 1) - x + r;
-        for (let xx = x0; xx <= x1; xx++) {
-          const j = (yy * W + xx) * 3;
-          const dL = guide[j] - L;
-          const dA = guide[j + 1] - A;
-          const dB = guide[j + 2] - B;
+        const srow = (yy - y + r) * side - x + r;
+        let j = (yy * W + x0) * 3;
+        for (let xx = x0; xx <= x1; xx++, j += 3) {
+          const gL = gd[j];
+          const gA = gd[j + 1];
+          const gB = gd[j + 2];
+          const dL = gL - L;
+          const dA = gA - A;
+          const dB = gB - B;
           const t = (dL * dL + dA * dA + dB * dB) * scale;
-          if (t >= table.length - 1) continue;
+          if (t >= tmax) continue;
           const w = spatial[srow + xx] * table[t | 0];
           sw += w;
-          sL += w * lab[j];
-          sA += w * lab[j + 1];
-          sB += w * lab[j + 2];
+          if (same) {
+            sL += w * gL;
+            sA += w * gA;
+            sB += w * gB;
+          } else {
+            sL += w * src[j];
+            sA += w * src[j + 1];
+            sB += w * src[j + 2];
+          }
         }
       }
       out[o] = sL / sw;
@@ -201,8 +218,10 @@ export function bilateral(lab: Float32Array, W: number, H: number, r: number, si
 }
 
 /** Per-channel 3 x 3 median of an image with `ch` interleaved channels (edge pixels repeat outward). */
-export function median3(src: Float32Array, W: number, H: number, ch = 3): Float32Array {
+export function median3(input: Float32Array, W: number, H: number, ch = 3): Float32Array {
   const out = new Float32Array(W * H * ch);
+  // An exact float64 copy: reading doubles in the hot loop is faster.
+  const src = new Float64Array(input);
   for (let y = 0; y < H; y++) {
     const r0 = (y > 0 ? y - 1 : y) * W;
     const r1 = y * W;

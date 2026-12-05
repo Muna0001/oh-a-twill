@@ -368,9 +368,12 @@ describe('performance', () => {
     expect(ms).toBeLessThan(1500);
   });
 
-  test('the source is 480 px wide, keeping the shape, and capped for tall pictures', () => {
+  test('the source is 480 px wide, keeping the shape, and capped at about 200k pixels', () => {
     expect(sourceSize(1024, 768)).toEqual({ W: 480, H: 360 });
-    expect(sourceSize(768, 1024)).toEqual({ W: 480, H: 640 });
+    // A portrait photo is over the cap: same shape, fewer pixels.
+    const portrait = sourceSize(768, 1024);
+    expect(portrait.W * portrait.H).toBeLessThanOrEqual(V2.sourceMaxPixels + 1000);
+    expect(portrait.H / portrait.W).toBeCloseTo(4 / 3, 2);
     const tall = sourceSize(300, 1200);
     expect(tall.W * tall.H).toBeLessThanOrEqual(V2.sourceMaxPixels + 1000);
     expect(tall.H / tall.W).toBeCloseTo(4, 1);

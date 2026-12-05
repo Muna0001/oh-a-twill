@@ -1,7 +1,7 @@
 /**
  * Picture pipeline v2 (docs/briefs/picture-v2.md, part A).
  *
- *   source pixels (the cropped picture, sampled 480 px wide)
+ *   source pixels (the cropped picture, sampled 480 px wide, or narrower to stay under 200k pixels)
  *     → lighting correction (flat field, only when the light is uneven), OKLab,
  *       edge-preserving smoothing                                  (`preparePicture`: once per picture and crop)
  *     → palette: k-means++ in OKLab, near-duplicates merged       (`fitPalette`: once per picture, crop and k)
@@ -20,6 +20,9 @@ import { bilateral, boxBlur, median3 } from './resample';
 /** A local alias: looking up the global `Math` in a hot loop is slow in some sandboxes (Jest's VM). */
 const M = Math;
 
+/** Pixels as OKLab triples: float32 storage, or an exact float64 copy for hot loops. */
+type Px = Float32Array | Float64Array;
+
 /** A crop of the picture, as fractions (0..1) of its width and height. */
 export interface CropRect {
   x: number;
@@ -34,8 +37,8 @@ export const V2 = {
   subSamples: 4,
   /** The source is sampled at this width (4 sub-pixels per warp at 120 warps). */
   sourceWidth: 480,
-  /** Most source pixels (480 x 800), to keep a tall picture fast. */
-  sourceMaxPixels: 384000,
+  /** Most source pixels (about 480 x 416): a taller picture is sampled narrower, to keep the first build fast. */
+  sourceMaxPixels: 200000,
   /** Illumination blur radius, as a fraction of the short side. */
   lightRadius: 1 / 8,
   /** Lighting is corrected only when the background's light varies by more than this share of its median. */
@@ -189,6 +192,35 @@ function correctLighting(px: Float32Array, W: number, H: number): { lab: Float32
 }
 
 /**
+ * The k-th smallest value (0-based) of `a`, reordering `a` in place (quickselect):
+ * the same value a full sort would put at index k.
+ */
+function select(a: Float32Array, k: number): number {
+  let lo = 0;
+  let hi = a.length - 1;
+  while (lo < hi) {
+    const pivot = a[(lo + hi) >> 1];
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (a[i] < pivot) i++;
+      while (a[j] > pivot) j--;
+      if (i <= j) {
+        const t = a[i];
+        a[i] = a[j];
+        a[j] = t;
+        i++;
+        j--;
+      }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return a[k];
+  }
+  return a[k];
+}
+
+/**
  * Estimates the light on the background and, when it varies by more than
  * `threshold` of its median, divides it out of `lin` (and `lab`) in place.
  * Returns the relative range (98th minus 2nd percentile, over the median).
@@ -215,8 +247,8 @@ function flatField(lin: Float32Array, lab: Float32Array, W: number, H: number, t
     illum[i] = den[i] > 1e-6 ? t * (num[i] / den[i]) + (1 - t) * typical : typical;
   }
   // Flat-fielding is multiplicative, so the range is measured relative to the median light.
-  const sorted = Float32Array.from(illum).sort();
-  const at = (p: number) => sorted[M.round(p * (n - 1))];
+  const work = Float32Array.from(illum);
+  const at = (p: number) => select(work, M.round(p * (n - 1)));
   const target = at(0.5);
   const range = (at(0.98) - at(0.02)) / M.max(1e-4, target);
   if (!(range > threshold)) return range;
@@ -348,7 +380,7 @@ export interface PictureModel {
   labels?: Uint8Array;
 }
 
-function nearest(lab: Float32Array, o: number, C: Float32Array, K: number): number {
+function nearest(lab: Px, o: number, C: Float32Array, K: number): number {
   let best = 0;
   let bd = 1e30;
   for (let k = 0; k < K; k++) {
@@ -370,7 +402,7 @@ function nearest(lab: Float32Array, o: number, C: Float32Array, K: number): numb
  * shape: tan and white blending can look like pale blue) takes the colour of
  * the blend it is closer to.
  */
-export function classify(lab: Float32Array, o: number, C: Float32Array, K: number, pairs: Float32Array = pairTable(C, K)): number {
+export function classify(lab: Px, o: number, C: Float32Array, K: number, pairs: Float32Array = pairTable(C, K)): number {
   const L = lab[o];
   const A = lab[o + 1];
   const B = lab[o + 2];
@@ -381,11 +413,23 @@ export function classify(lab: Float32Array, o: number, C: Float32Array, K: numbe
     const b = A - C[k * 3 + 1];
     const c = B - C[k * 3 + 2];
     const d = a * a + b * b + c * c;
+    D2[k] = d;
     if (d < bd) {
       bd = d;
       best = k;
     }
   }
+  return unmix(L, A, B, C, K, pairs, best, bd);
+}
+
+/** Squared distances from the pixel being classified to each centroid, filled in by the callers of `unmix`. */
+const D2 = new Float64Array(8);
+
+/**
+ * The second half of `classify`, given the nearest centroid `best`, its squared distance
+ * `bd`, and all the squared distances in `D2`.
+ */
+function unmix(L: number, A: number, B: number, C: Px, K: number, pairs: Px, best: number, bd: number): number {
   const margin = V2.mixMargin;
   if (bd <= margin * margin) return best;
   const d1 = M.sqrt(bd) - margin;
@@ -393,16 +437,25 @@ export function classify(lab: Float32Array, o: number, C: Float32Array, K: numbe
   let pick = best;
   let q = 0;
   for (let i = 0; i < K; i++) {
+    if (i === best) {
+      q += (K - i - 1) * 4;
+      continue;
+    }
+    const px = L - C[i * 3];
+    const py = A - C[i * 3 + 1];
+    const pz = B - C[i * 3 + 2];
     for (let j = i + 1; j < K; j++, q += 4) {
-      if (i === best || j === best) continue;
+      if (j === best) continue;
       const inv = pairs[q + 3];
       if (inv <= 0) continue;
+      // A bound that changes no answer: a point on the segment is at most |Ci Cj| from
+      // either end, so the squared distance to it is at least max(d_i², d_j²) - |Ci Cj|².
+      // A pair that cannot beat `br`, with room to spare for rounding, is skipped.
+      const far = (D2[i] > D2[j] ? D2[i] : D2[j]) - 1 / inv;
+      if (far > br * 1.000001 + 1e-6) continue;
       const ux = pairs[q];
       const uy = pairs[q + 1];
       const uz = pairs[q + 2];
-      const px = L - C[i * 3];
-      const py = A - C[i * 3 + 1];
-      const pz = B - C[i * 3 + 2];
       const t = (px * ux + py * uy + pz * uz) * inv;
       if (t <= 0 || t >= 1) continue;
       const rx = px - t * ux;
@@ -416,6 +469,28 @@ export function classify(lab: Float32Array, o: number, C: Float32Array, K: numbe
     }
   }
   return pick;
+}
+
+/** `classify`, also writing the plain nearest centroid to `out[0]` (one distance pass for both). */
+function nearestAndClassify(pts: Px, o: number, C: Px, K: number, pairs: Px, out: Int32Array): number {
+  const L = pts[o];
+  const A = pts[o + 1];
+  const B = pts[o + 2];
+  let best = 0;
+  let bd = 1e30;
+  for (let k = 0; k < K; k++) {
+    const a = L - C[k * 3];
+    const b = A - C[k * 3 + 1];
+    const c = B - C[k * 3 + 2];
+    const d = a * a + b * b + c * c;
+    D2[k] = d;
+    if (d < bd) {
+      bd = d;
+      best = k;
+    }
+  }
+  out[0] = best;
+  return unmix(L, A, B, C, K, pairs, best, bd);
 }
 
 /** For `classify`: per pair of centroids (i < j), the vector from i to j and 1 / its squared length. */
@@ -438,16 +513,19 @@ export function pairTable(C: Float32Array, K: number): Float32Array {
 }
 
 /** Lloyd iterations from the given centroids. Returns the counts. Empty clusters keep their centroid. */
-function lloyd(pts: Float32Array, m: number, C: Float32Array, K: number, iterations: number, L: Uint8Array): Uint32Array {
+function lloyd(pts: Px, m: number, C: Float32Array, K: number, iterations: number, L: Uint8Array): Uint32Array {
   let cnt = new Uint32Array(K);
   const blend = new Uint8Array(m);
+  const nearOut = new Int32Array(1);
   for (let it = 0; it < iterations; it++) {
     let changed = false;
-    const pairs = pairTable(C, K);
+    // Exact float64 copies of the float32 centroids and pair table, for the hot loop.
+    const pairs = new Float64Array(pairTable(C, K));
+    const Cd = new Float64Array(C.subarray(0, K * 3));
     for (let i = 0; i < m; i++) {
       // Blend pixels (see `classify`) are labelled but do not pull the centroids.
-      const near = nearest(pts, i * 3, C, K);
-      const k = classify(pts, i * 3, C, K, pairs);
+      const k = nearestAndClassify(pts, i * 3, Cd, K, pairs, nearOut);
+      const near = nearOut[0];
       blend[i] = k === near ? 0 : 1;
       if (k !== L[i] || it === 0) changed = true;
       L[i] = k;
@@ -477,7 +555,7 @@ function lloyd(pts: Float32Array, m: number, C: Float32Array, K: number, iterati
 }
 
 /** k-means++ seeding in OKLab with the fixed-seed PRNG, then Lloyd iterations. */
-export function kmeansOklab(pts: Float32Array, m: number, K: number, rnd: () => number = prng()): { C: Float32Array; L: Uint8Array; counts: Uint32Array } {
+export function kmeansOklab(pts: Px, m: number, K: number, rnd: () => number = prng()): { C: Float32Array; L: Uint8Array; counts: Uint32Array } {
   const C = new Float32Array(K * 3);
   const D = new Float32Array(m).fill(1e30);
   const i0 = M.floor(rnd() * m);
@@ -551,12 +629,14 @@ function fitOnce(lab: Float32Array, usable: Uint8Array, n: number, K0: number, r
   const pool = new Int32Array(size);
   for (let i = 0, o = 0; i < n; i++) if (usable[i]) pool[o++] = i;
   const m = M.min(size, V2.fitPixels);
-  const pts = new Float32Array(m * 3);
+  const pts32 = new Float32Array(m * 3);
   for (let i = 0; i < m; i++) {
     // All of them in order, or a fixed-seed random subset: a regular stride could line up with the weave.
     const j = pool[m === size ? i : M.floor(rnd() * size)];
-    pts.set(lab.subarray(j * 3, j * 3 + 3), i * 3);
+    pts32.set(lab.subarray(j * 3, j * 3 + 3), i * 3);
   }
+  // An exact float64 copy: reading doubles in the hot loops is faster.
+  const pts = new Float64Array(pts32);
   // Several k-means++ starts (one PRNG, so still deterministic): a small colour, like a
   // few pale-blue stitches, is easy for one start to miss. Keep the start that found the
   // most distinct colours, then the tightest fit.
@@ -584,7 +664,7 @@ function fitOnce(lab: Float32Array, usable: Uint8Array, n: number, K0: number, r
 }
 
 /** Squared distance from point i to its nearest centroid. */
-function nearestD2(pts: Float32Array, i: number, C: Float32Array, K: number): number {
+function nearestD2(pts: Px, i: number, C: Float32Array, K: number): number {
   let bd = 1e30;
   for (let k = 0; k < K; k++) {
     const a = pts[i * 3] - C[k * 3];
@@ -597,7 +677,7 @@ function nearestD2(pts: Float32Array, i: number, C: Float32Array, K: number): nu
 }
 
 /** The fitted points far (more than `V2.tradeFar`) from every centroid. */
-function farPoints(pts: Float32Array, m: number, C: Float32Array, K: number): number[] {
+function farPoints(pts: Px, m: number, C: Float32Array, K: number): number[] {
   const far: number[] = [];
   const t = V2.tradeFar * V2.tradeFar;
   for (let i = 0; i < m; i++) if (nearestD2(pts, i, C, K) > t) far.push(i);
@@ -612,7 +692,7 @@ function farPoints(pts: Float32Array, m: number, C: Float32Array, K: number): nu
  * only when it leaves fewer far pixels. At most K rounds; deterministic.
  */
 function trade(
-  pts: Float32Array,
+  pts: Px,
   m: number,
   fit: { cent: Float32Array; K: number; counts: Uint32Array },
   K0: number,
@@ -674,13 +754,15 @@ function trade(
 }
 
 /** Mean squared distance of the points to their nearest centroid, leaving out blends (see `classify`). */
-function fitError(pts: Float32Array, m: number, C: Float32Array, K: number): number {
+function fitError(pts: Px, m: number, C: Float32Array, K: number): number {
   let sum = 0;
   let n = 0;
   const pairs = pairTable(C, K);
+  const nearOut = new Int32Array(1);
   for (let i = 0; i < m; i++) {
-    const k = nearest(pts, i * 3, C, K);
-    if (classify(pts, i * 3, C, K, pairs) !== k) continue;
+    const label = nearestAndClassify(pts, i * 3, C, K, pairs, nearOut);
+    const k = nearOut[0];
+    if (label !== k) continue;
     const a = pts[i * 3] - C[k * 3];
     const b = pts[i * 3 + 1] - C[k * 3 + 1];
     const c = pts[i * 3 + 2] - C[k * 3 + 2];
@@ -691,7 +773,7 @@ function fitError(pts: Float32Array, m: number, C: Float32Array, K: number): num
 }
 
 /** Merges the closest pair of clusters while any pair is within `V2.mergeDistance`, re-assigning after each merge. */
-function mergeClose(pts: Float32Array, m: number, C: Float32Array, K0: number, counts0: Uint32Array): { cent: Float32Array; K: number; counts: Uint32Array } {
+function mergeClose(pts: Px, m: number, C: Float32Array, K0: number, counts0: Uint32Array): { cent: Float32Array; K: number; counts: Uint32Array } {
   let { cent, K, counts } = dropEmpty(C, K0, counts0);
   for (;;) {
     let bi = -1;
@@ -731,7 +813,7 @@ function mergeClose(pts: Float32Array, m: number, C: Float32Array, K0: number, c
 }
 
 /** `extra` more centroids after the K given, each picked k-means++ style (probability ∝ squared distance to the nearest centroid). */
-function addSeeds(pts: Float32Array, m: number, C: Float32Array, K: number, extra: number, rnd: () => number): Float32Array {
+function addSeeds(pts: Px, m: number, C: Float32Array, K: number, extra: number, rnd: () => number): Float32Array {
   const out = new Float32Array((K + extra) * 3);
   out.set(C.subarray(0, K * 3));
   const D = new Float32Array(m).fill(1e30);
@@ -827,7 +909,7 @@ export function sourceLabels(model: PictureModel): Uint8Array {
 
 /**
  * Cluster per cell (not yet sorted into a palette). Each cell takes the most
- * common cluster among the source pixels it covers (the source is 480 px wide,
+ * common cluster among the source pixels it covers (the source is up to 480 px wide,
  * so 4 x 4 of them per cell at 120 warps and 20 x 20 at 24; at least one).
  * Ties go to the cluster farther (ΔE_OK) from the dominant colour, so small
  * features survive. Then tidied, when asked.

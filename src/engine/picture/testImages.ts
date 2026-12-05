@@ -148,8 +148,12 @@ export function lowContrast(W = 480, H = 480): TestImage {
   return { W, H, px };
 }
 
-/** A black and white checkerboard of `size` px squares. */
-export function checkerboard(W = 480, H = 480, size = 2): TestImage {
+/**
+ * A black and white checkerboard of `size` px squares. 3 px: finer than any frame loom
+ * can weave, but still visible in the source (a 480 px picture is sampled at 447 px, so
+ * 2 px squares would already blur into grey before the analysis sees them).
+ */
+export function checkerboard(W = 480, H = 480, size = 3): TestImage {
   const px = new Float32Array(W * H * 3);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
