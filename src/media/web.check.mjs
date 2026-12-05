@@ -197,7 +197,7 @@ try {
   check('stem is green', stem[1] > stem[0] && stem[1] > stem[2], JSON.stringify(stem.map(Math.round)));
   check('changing k and tidy does not read the picture again', r.readsSameSize === 0 && r.k3 === 3, `reads: ${r.readsSameSize}`);
   check('changing rows reads once', r.readsNewRows === 1 && r.rows12.H === 12 && r.rows12.autoH === 30 && r.rows12.cells === 288);
-  check('v2: the flower weaves well at 24 warps', r.v2.level === 'good' && r.v2.rec === 24 && r.v2.reasons.length === 0, JSON.stringify(r.v2));
+  check('v2: the flower weaves well at 24 warps', r.v2.level === 'good' && r.v2.reasons.length === 0, JSON.stringify(r.v2));
   check('v2: one source read; warps and k do not read again', r.v2.reads === 1 && r.v2.H === 30 && r.v2.H40 === 50 && r.v2.k3 === 3, JSON.stringify(r.v2));
   check('v1 builds carry no analysis', r.v2.v1Analysis === null);
   check('a crop sets the shape (24 warps over 120 x 180 px: 36 rows), for v1 and v2', r.crop.H === 36 && r.crop.autoH === 36 && r.crop.v1H === 36 && r.crop.reads === 2, JSON.stringify(r.crop));

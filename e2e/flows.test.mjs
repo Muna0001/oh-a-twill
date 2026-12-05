@@ -24,6 +24,7 @@ import {
   tab,
   visibleTestId,
   waitForRow,
+  useWholePicture,
 } from './lib.mjs';
 
 const T = { timeout: 120_000 };
@@ -436,6 +437,7 @@ for (const { name: browserName, browser } of list) {
         await check('picture guide, empty');
         const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, 'Choose a picture')]);
         await chooser.setFiles(new URL('../assets/samples/flower.png', import.meta.url).pathname);
+        await useWholePicture(page);
         await visibleTestId(page, 'picture-twining').waitFor({ timeout: 20000 });
         await check('picture guide, twining');
         await rowDone(page, 2, { testId: 'picture-next' });

@@ -192,8 +192,15 @@ export async function newPictureProject(page, file = FLOWER) {
   await visibleTestId(page, 'picture-add').waitFor();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, 'Choose a picture')]);
   await chooser.setFiles(file);
+  await useWholePicture(page);
   // A new picture project starts with the twining card, then the row card.
   await page.locator('[data-testid="picture-twining"]:visible, [data-testid="picture-row-card"]:visible').first().waitFor({ timeout: 20000 });
+}
+
+/** After choosing a picture: the crop step, answered with "Use whole picture". */
+export async function useWholePicture(page) {
+  await visibleTestId(page, 'picture-crop').waitFor({ timeout: 20000 });
+  await visibleTestId(page, 'picture-crop-whole').click();
 }
 
 /** Lets layout, fonts and smooth scrolling settle before a screenshot. */

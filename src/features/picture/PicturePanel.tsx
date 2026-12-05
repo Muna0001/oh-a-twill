@@ -17,7 +17,7 @@ const weaveOptions: readonly SegmentedOption<PicWeave>[] = [
 ];
 
 /** The display URI for a stored picture (`imageUri` is opaque), or null until it resolves. */
-function useThumbnail(uri: string | null): string | null {
+export function useThumbnail(uri: string | null): string | null {
   const [resolved, setResolved] = useState<{ uri: string; src: string } | null>(null);
   useEffect(() => {
     if (!uri) return;
@@ -67,10 +67,12 @@ export type PicturePanelProps = {
   onChange: (patch: { weave?: PicWeave; k?: number; rows?: number; tidy?: boolean }) => void;
   /** Turn start and finish twining on or off. */
   onTwining: (enabled: boolean) => void;
+  /** Open the crop step for the current picture. */
+  onCrop: () => void;
 };
 
 /** The "Picture" panel: the add card, or the thumbnail, palette and settings. */
-export function PicturePanel({ project, pic, building, error, picking, onPick, onDropFile, onChange, onTwining }: PicturePanelProps) {
+export function PicturePanel({ project, pic, building, error, picking, onPick, onDropFile, onChange, onTwining, onCrop }: PicturePanelProps) {
   const theme = useTheme();
   const has = !!(project.imageUri && pic);
   const thumb = useThumbnail(has ? project.imageUri : null);
@@ -84,7 +86,14 @@ export function PicturePanel({ project, pic, building, error, picking, onPick, o
   const head = (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.md, minHeight: theme.minTouch, marginVertical: -10 }}>
       <Text variant="heading">{copy.pictureTitle}</Text>
-      {has ? <Button variant="link" label={copy.useAnother} onPress={() => onPick('library')} disabled={picking} style={{ marginRight: -8 }} /> : building ? <UpdatingNote /> : null}
+      {has ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: -8 }}>
+          <Button variant="link" label={copy.crop} onPress={onCrop} disabled={picking} testID="picture-crop-open" />
+          <Button variant="link" label={copy.useAnother} onPress={() => onPick('library')} disabled={picking} />
+        </View>
+      ) : building ? (
+        <UpdatingNote />
+      ) : null}
     </View>
   );
 
@@ -128,6 +137,7 @@ export function PicturePanel({ project, pic, building, error, picking, onPick, o
   }
 
   const ratio = project.imageW > 0 && project.imageH > 0 ? project.imageW / project.imageH : pic.W / pic.H;
+  const crop = project.crop;
   const showMatch = project.rows !== 0 && project.rows !== pic.autoH;
 
   return (
@@ -135,8 +145,21 @@ export function PicturePanel({ project, pic, building, error, picking, onPick, o
       {head}
       {errorBox}
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: theme.spacing.lg, marginTop: theme.spacing.lg }}>
-        <View style={{ width: THUMB, aspectRatio: ratio, borderRadius: theme.radii.swatch, overflow: 'hidden', backgroundColor: theme.colors.surfaceAlt }}>
-          {thumb ? <Image testID="picture-thumb" source={{ uri: thumb }} accessibilityLabel={copy.thumbLabel} style={{ width: '100%', height: '100%' }} resizeMode="cover" /> : null}
+        <View style={{ width: THUMB, aspectRatio: crop ? ratio * (crop.w / crop.h) : ratio, borderRadius: theme.radii.swatch, overflow: 'hidden', backgroundColor: theme.colors.surfaceAlt }}>
+          {thumb ? (
+            <Image
+              testID="picture-thumb"
+              source={{ uri: thumb }}
+              accessibilityLabel={copy.thumbLabel}
+              // A crop shows only its part: the whole picture, scaled up and shifted.
+              style={
+                crop
+                  ? { position: 'absolute', width: `${100 / crop.w}%`, height: `${100 / crop.h}%`, left: `${(-crop.x / crop.w) * 100}%`, top: `${(-crop.y / crop.h) * 100}%` }
+                  : { width: '100%', height: '100%' }
+              }
+              resizeMode="stretch"
+            />
+          ) : null}
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text variant="label" tabular>

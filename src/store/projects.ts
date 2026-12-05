@@ -95,7 +95,7 @@ export interface NewPicture {
   row?: number;
   /** Start and finish with twining. Default true (a project already under way should pass false). */
   twining?: boolean;
-  /** Picture matching. Default 2; 1 when `twining` is false (a picture already under way keeps the old grid). */
+  /** Picture matching. Default 2 (v2). The legacy import passes 1, so an imported weave keeps its grid. */
   algo?: 1 | 2;
   crop?: CropRect | null;
 }
@@ -462,7 +462,7 @@ export const useProjects = create<ProjectsState>()(
             k: clampK(input.k),
             tidy: cleanBool(input.tidy, DEFAULTS.tidy),
             weave: cleanWeave(input.weave),
-            algo: cleanAlgo(input.algo, input.twining === false ? 1 : 2),
+            algo: cleanAlgo(input.algo, 2),
             crop: patchCrop(input.crop, null),
             weaveAnyway: false,
           };

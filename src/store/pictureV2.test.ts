@@ -24,9 +24,9 @@ describe('new picture projects', () => {
     expect(picture(id)).toMatchObject({ algo: 2, crop: null, weaveAnyway: false });
   });
 
-  it('a picture already under way (no start twining) keeps the old matching unless told otherwise', () => {
-    expect(picture(P().createPicture({ twining: false, row: 7 })).algo).toBe(1);
-    expect(picture(P().createPicture({ twining: false, algo: 2 })).algo).toBe(2);
+  it('take an explicit algo; twining has nothing to do with it', () => {
+    expect(picture(P().createPicture({ twining: false, row: 7 })).algo).toBe(2);
+    expect(picture(P().createPicture({ algo: 1 })).algo).toBe(1);
   });
 
   it('take a crop, clamped to the picture', () => {

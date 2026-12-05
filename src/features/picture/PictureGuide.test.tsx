@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
-import type { PaletteColor } from '@/engine';
+import type { PaletteColor, PictureAnalysis } from '@/engine';
 import type { BuildPictureParams, BuiltPicture } from '@/media';
 import { resetStoresForTests, useProjects, useSettings, type NewPicture, type PictureProject } from '@/store';
 
@@ -60,7 +60,7 @@ function fixture(H: number): BuiltPicture {
   const rows: number[][] = [];
   for (let y = 0; y < H - 2; y++) rows.push([0, 0, 0, 0]);
   rows.push([0, 1, 1, 1], [1, 1, 1, 0]);
-  return { W: 4, H, grid: Uint8Array.from(rows.flat()), palette, autoH: 4 };
+  return { W: 4, H, grid: Uint8Array.from(rows.flat()), palette, autoH: 4, analysis: null };
 }
 
 const hidden = { includeHiddenElements: true };
@@ -118,10 +118,14 @@ describe('PictureGuide', () => {
     await render(<PictureGuide projectId={id} />);
     await fireEvent.press(screen.getByText(pictureCopy.choose));
     expect(media.pickPicture).toHaveBeenCalledWith('library');
-    expect(project(id)).toMatchObject({ imageUri: 'pic://new', imageW: 240, imageH: 300, rows: 0, row: 1 });
+    // The crop step comes first; nothing is stored until it is answered.
+    expect(screen.getByTestId('picture-crop')).toBeTruthy();
+    expect(project(id).imageUri).toBeNull();
+    await fireEvent.press(screen.getByText(pictureCopy.cropWhole));
+    expect(project(id)).toMatchObject({ imageUri: 'pic://new', imageW: 240, imageH: 300, rows: 0, row: 1, crop: null, algo: 2 });
     await settle();
     expect(media.buildPicture).toHaveBeenCalledTimes(1);
-    expect(media.buildPicture).toHaveBeenLastCalledWith({ imageUri: 'pic://new', imageW: 240, imageH: 300, warps: 24, rows: 0, k: 4, tidy: true });
+    expect(media.buildPicture).toHaveBeenLastCalledWith({ imageUri: 'pic://new', imageW: 240, imageH: 300, warps: 24, rows: 0, k: 4, tidy: true, algo: 2, crop: null });
     expect(screen.getByText(pictureCopy.size(4, 4, 2))).toBeTruthy();
     expect(screen.getByText('10 squares')).toBeTruthy();
     expect(screen.getByTestId('picture-next')).not.toBeDisabled();
@@ -333,5 +337,112 @@ describe('PictureGuide', () => {
     const patternId = useProjects.getState().createPattern({ stitchId: 'twill22', name: '2/2 twill' });
     await render(<PictureGuide projectId={patternId} />);
     expect(screen.getByText(pictureCopy.missingTitle)).toBeTruthy();
+  });
+});
+
+describe('PictureGuide: picture matching v2', () => {
+  const analysis = (extra: Partial<PictureAnalysis>): PictureAnalysis => ({
+    level: 'good',
+    score: 0.9,
+    recommendedWarps: 24,
+    reasons: [],
+    lightingCorrected: false,
+    mergedColors: 0,
+    ...extra,
+  });
+  const withAnalysis = (a: (p: BuildPictureParams) => PictureAnalysis | null) => {
+    media.buildPicture.mockImplementation((p) => Promise.resolve({ ...fixture(p.rows || 4), W: 4, analysis: p.algo === 2 ? a(p) : null }));
+  };
+  const v2 = (extra: Partial<NewPicture> = {}) => seed({ algo: 2, ...extra });
+
+  it('a good picture: a mint "Looks good" chip, one line, and the row guide', async () => {
+    withAnalysis(() => analysis({ reasons: [{ code: 'uneven-light-corrected', range: 0.3 }] }));
+    await render(<PictureGuide projectId={v2()} />);
+    await settle();
+    expect(screen.getByTestId('picture-how')).toBeTruthy();
+    expect(screen.getByText(pictureCopy.levelGood)).toBeTruthy();
+    expect(screen.getByText(pictureCopy.goodLine(4))).toBeTruthy();
+    expect(screen.getByText(pictureCopy.hintLight)).toBeTruthy();
+    expect(screen.queryByTestId('picture-use-warps')).toBeNull();
+    expect(screen.getByTestId('picture-row-card')).toBeTruthy();
+  });
+
+  it('a rough picture: reasons in words, "Use N warps" sets the warps, "Fewer colors" lowers k', async () => {
+    withAnalysis((p) =>
+      p.warps >= 40
+        ? analysis({})
+        : analysis({ level: 'rough', score: 0.72, recommendedWarps: 40, reasons: [{ code: 'too-detailed', warps: p.warps, recommendedWarps: 40 }, { code: 'textured-photo', texture: 0.05, contrast: 0.3 }] }),
+    );
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(screen.getByText(pictureCopy.levelRough)).toBeTruthy();
+    expect(screen.getByText(pictureCopy.reasonTooDetailed(40))).toBeTruthy();
+    expect(screen.getByText(pictureCopy.reasonTextured)).toBeTruthy();
+    expect(screen.getByTestId('picture-row-card')).toBeTruthy();
+    await fireEvent.press(screen.getByText(pictureCopy.fewerColorsAction));
+    expect(project(id).k).toBe(3);
+    await settle();
+    await fireEvent.press(screen.getByText(pictureCopy.useWarps(40)));
+    expect(project(id).warps).toBe(40);
+    await settle();
+    expect(screen.getByText(pictureCopy.levelGood)).toBeTruthy();
+  });
+
+  it('a poor picture hides the row guide behind "Weave it anyway", which is remembered', async () => {
+    withAnalysis(() => analysis({ level: 'poor', score: 0.4, recommendedWarps: null, reasons: [{ code: 'too-detailed-for-loom', maxWarps: 120 }] }));
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(screen.getByText(pictureCopy.poorTitle)).toBeTruthy();
+    expect(screen.getByText(pictureCopy.reasonTooDetailedForLoom)).toBeTruthy();
+    expect(screen.queryByTestId('picture-row-card')).toBeNull();
+    expect(screen.getByTestId('picture-next')).toBeDisabled();
+    expect(screen.getByTestId('picture-preview')).toBeTruthy();
+    await fireEvent.press(screen.getByText(pictureCopy.weaveAnyway));
+    expect(project(id).weaveAnyway).toBe(true);
+    expect(screen.getByTestId('picture-row-card')).toBeTruthy();
+    expect(screen.queryByText(pictureCopy.weaveAnyway)).toBeNull();
+    expect(screen.getByTestId('picture-next')).not.toBeDisabled();
+  });
+
+  it('a picture made before v2 offers better matching: "Keep current" changes nothing, "Use it" starts again', async () => {
+    withAnalysis(() => analysis({}));
+    const id = seed(); // twining off: an existing weave, algo 1
+    useProjects.getState().setRow(id, 3);
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(project(id).algo).toBe(1);
+    expect(screen.queryByTestId('picture-how')).toBeNull();
+    await fireEvent.press(screen.getByText(pictureCopy.offerTry));
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ algo: 2 }));
+    expect(screen.getByTestId('picture-offer-preview')).toBeTruthy();
+    expect(screen.queryByTestId('picture-row-card')).toBeNull();
+    await fireEvent.press(screen.getByText(pictureCopy.offerKeep));
+    expect(project(id)).toMatchObject({ algo: 1, row: 3 });
+    expect(screen.getByTestId('picture-row-card')).toBeTruthy();
+    await fireEvent.press(screen.getByText(pictureCopy.offerTry));
+    await settle();
+    await fireEvent.press(screen.getByText(pictureCopy.offerUse));
+    expect(project(id)).toMatchObject({ algo: 2, row: 1 });
+    await settle();
+    expect(screen.queryByText(pictureCopy.offer)).toBeNull();
+    expect(screen.getByTestId('picture-how')).toBeTruthy();
+  });
+
+  it('"Crop" next to "Use another" opens the crop step; "Use this area" stores the crop', async () => {
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    await fireEvent.press(screen.getByTestId('picture-crop-open'));
+    expect(screen.getByTestId('picture-crop')).toBeTruthy();
+    await fireEvent.press(screen.getByText(pictureCopy.cropArea));
+    expect(project(id).crop).toEqual({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } }));
+    await fireEvent.press(screen.getByTestId('picture-crop-open'));
+    await fireEvent.press(screen.getByText(pictureCopy.cropWhole));
+    expect(project(id).crop).toBeNull();
   });
 });

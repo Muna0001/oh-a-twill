@@ -18,7 +18,7 @@ export const pictureCopy = {
   pictureTitle: 'Picture',
   useAnother: 'Use another',
   addTitle: 'Add a picture',
-  addHint: 'Bold shapes on a plain background work best, like a single flower. Your picture stays on this device.',
+  addHint: 'Works best: bold shapes, a few flat colors, a plain background, and even light. Photos of fabric or tiny details don’t translate well.',
   choose: 'Choose a picture',
   camera: 'Take a photo',
   dropHere: 'Drop a picture here',
@@ -63,11 +63,47 @@ export const pictureCopy = {
   /* Woven preview */
   previewTitle: 'Woven preview',
   previewHint: 'Each square is one warp by one row. Row 1 is at the bottom. Tap a row to jump to it.',
+  previewHintLooking: 'Each square is one warp by one row. Row 1 is at the bottom.',
 
   /* Bottom bar */
   back: 'Back',
   previousRow: 'Previous row',
   rowDone: 'Row done',
+
+  /* Crop (picture v2) */
+  crop: 'Crop',
+  cropTitle: 'Choose the part to weave',
+  cropHint: 'Drag the box to move it, or a corner to resize it.',
+  cropWhole: 'Use whole picture',
+  cropArea: 'Use this area',
+  cropBoxLabel: 'Area to weave',
+  cropCorner: (corner: 'top left' | 'top right' | 'bottom left' | 'bottom right'): string => `Resize from the ${corner} corner`,
+  cropped: 'Cropped',
+
+  /* How this will weave (picture v2) */
+  howTitle: 'How this will weave',
+  levelGood: 'Looks good',
+  levelRough: 'Rough',
+  goodLine: (warps: number): string => `Clear shapes at ${warps} warps.`,
+  poorTitle: 'This picture won’t weave well',
+  useWarps: (n: number): string => `Use ${n} warps`,
+  fewerColorsAction: 'Fewer colors',
+  weaveAnyway: 'Weave it anyway',
+  reasonTooDetailed: (n: number): string => `The details are smaller than one warp. Try ${n} warps, or crop to the part you want.`,
+  reasonTooDetailedForLoom:
+    'This picture has more fine detail than a frame loom can show, even at 120 warps. Crop to a small area, or choose a picture with bold shapes.',
+  reasonLowContrast: 'The colors are very close together, so the shapes blur into each other. A picture with stronger contrast will work better.',
+  reasonTextured:
+    'This looks like a close-up photo of fabric. The app turns flat shapes and colors into a woven picture, but it can’t copy raised stitches or texture.',
+  hintLight: 'We evened out the lighting.',
+  hintMerged: 'Some colors were almost the same, so we combined them.',
+
+  /* Better matching offer, for pictures made before v2 */
+  offer: 'Better picture matching is available',
+  offerTry: 'Try it',
+  offerTrying: 'This is your picture with better matching. Using it starts again from row 1.',
+  offerUse: 'Use it',
+  offerKeep: 'Keep current',
 
   /* Fallback (new: the reference has a single picture and no project list) */
   missingTitle: 'Project not found',

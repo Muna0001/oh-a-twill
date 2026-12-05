@@ -37,6 +37,15 @@ function handModel(labels: number[], W: number, H: number, colors: number[][], d
   };
 }
 
+/** A flat two-colour model whose score cache says `at24` at 24 x 24 and `at28` at 28 x 28 (tidy). */
+function handScored(at24: number, at28: number): PictureModel {
+  const m = handModel(new Array(16).fill(0).map((_, i) => i % 2), 4, 4, [[0, 0, 0], [255, 255, 255]]);
+  m.scores.set('24x24|1', at24);
+  m.scores.set('28x28|1', at28);
+  m.ideal = { W: 4, H: 4, labels: new Uint8Array(16) };
+  return m;
+}
+
 const model = (img: TestImage, k = 4) => fitPalette(preparePicture(img.px, img.W, img.H), k);
 const auto = (m: PictureModel, W: number) => autoRows(W, m.prepared.W, m.prepared.H);
 const analyzeAt = (m: PictureModel, W: number) => analyzePicture(m, { warps: W, rows: auto(m, W), autoRows: true, tidy: true });
@@ -262,18 +271,27 @@ describe('analysis on the test images', () => {
     expect(codes(a)).not.toContain('too-detailed');
   });
 
-  test('the recommendation is the fewest warps, from the current count in steps of 4, that score good', () => {
+  test('the recommendation is the fewest warps, from the current count in steps of 4, that reach the target', () => {
+    expect(ANALYSIS.target).toBeGreaterThan(ANALYSIS.good);
     for (const start of [8, 10]) {
       const a = analyzeAt(flower, start);
       expect(a.level).not.toBe('good');
       const W = a.recommendedWarps!;
       expect(W).toBeGreaterThan(start);
       expect((W - start) % ANALYSIS.warpStep).toBe(0);
-      expect(scoreAt(flower, W, auto(flower, W), true)).toBeGreaterThanOrEqual(ANALYSIS.good);
-      expect(scoreAt(flower, W - ANALYSIS.warpStep, auto(flower, W - ANALYSIS.warpStep), true)).toBeLessThan(ANALYSIS.good);
+      expect(scoreAt(flower, W, auto(flower, W), true)).toBeGreaterThanOrEqual(ANALYSIS.target);
+      expect(scoreAt(flower, W - ANALYSIS.warpStep, auto(flower, W - ANALYSIS.warpStep), true)).toBeLessThan(ANALYSIS.target);
     }
-    // Already good: the current count.
+    // Already at the target: the current count.
     expect(analyzeAt(flower, 48).recommendedWarps).toBe(48);
+  });
+
+  test('good but under the target: a recommendation is computed, but "too-detailed" is not offered', () => {
+    const m = handScored(0.76, 0.79);
+    const a = analyzePicture(m, { warps: 24, rows: 24, autoRows: false, tidy: true });
+    expect(a.level).toBe('good');
+    expect(a.recommendedWarps).toBe(28);
+    expect(codes(a)).not.toContain('too-detailed');
   });
 
   test('levels follow the thresholds', () => {

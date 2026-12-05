@@ -30,7 +30,7 @@ export interface PictureAnalysis {
   level: AnalysisLevel;
   /** 0..1 fidelity at the current warps. */
   score: number;
-  /** The fewest warps (current up to 120, in steps of 4) that score "good"; null if none does. */
+  /** The fewest warps (current up to 120, in steps of 4) that reach `ANALYSIS.target`; null if none does. */
   recommendedWarps: number | null;
   reasons: AnalysisReason[];
   lightingCorrected: boolean;
@@ -43,8 +43,14 @@ export const ANALYSIS = {
   idealSide: 240,
   pixelWeight: 0.7,
   edgeWeight: 0.3,
+  /** Level thresholds: good at or above `good`, rough at or above `rough`, else poor. */
   good: 0.75,
   rough: 0.7,
+  /**
+   * The score the warp recommendation looks for. Higher than `good` on purpose: a bold
+   * flower is already "good" at 0.75, but a detailed photo needs 0.78 before its motif reads.
+   */
+  target: 0.78,
   /** Warp step for the recommendation search. */
   warpStep: 4,
   /** At most this many trial grids per analysis. */
@@ -193,17 +199,18 @@ export function analyzePicture(model: PictureModel, opts: AnalyzeOptions): Pictu
   const level = levelFor(score);
 
   let recommendedWarps: number | null = null;
-  if (score >= ANALYSIS.good) recommendedWarps = warps;
+  if (score >= ANALYSIS.target) recommendedWarps = warps;
   else {
     let trials = 0;
     for (let W = warps + ANALYSIS.warpStep; W <= LIMITS.warps.max && trials < ANALYSIS.maxTrials; W += ANALYSIS.warpStep, trials++) {
-      if (scoreAt(model, W, rowsFor(W), tidy) >= ANALYSIS.good) {
+      if (scoreAt(model, W, rowsFor(W), tidy) >= ANALYSIS.target) {
         recommendedWarps = W;
         break;
       }
     }
   }
 
+  // "Use {N} warps" is only offered when the picture is not already good here.
   const reasons: AnalysisReason[] = [];
   if (level !== 'good' && recommendedWarps !== null && recommendedWarps > warps) {
     reasons.push({ code: 'too-detailed', warps, recommendedWarps });
