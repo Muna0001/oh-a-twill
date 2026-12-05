@@ -130,6 +130,38 @@ for (const { name: browserName, browser } of list) {
         await context.close();
       });
 
+      it('the warp count set on a stitch page carries into setup and the project', T, async () => {
+        const { page, errors, context } = await openApp(browser, vp, { path: '/stitch/plain' });
+        await visibleTestId(page, 'detail-preview').waitFor();
+        const field = page.getByRole('textbox', { name: 'Number of warp threads' }).locator('visible=true').first();
+        await field.fill('60');
+        await field.press('Enter');
+        // The stepper commits on Enter: the fit line below The math follows.
+        await page.getByText('30 repeats of 2, clean edges').locator('visible=true').first().waitFor();
+        await visibleTestId(page, 'start-weaving').click();
+        await page.waitForURL('**/project/new?stitch=plain&warps=60');
+        await page.getByText('30 repeats of 2, clean edges').locator('visible=true').first().waitFor();
+        const setupField = page.getByRole('textbox', { name: 'Number of warp threads' }).locator('visible=true').first();
+        assert.equal(await setupField.inputValue(), '60');
+        await press(page, 'Start weaving');
+        await visibleTestId(page, 'pattern-guide').waitFor();
+        // The twining runs to the far edge of all 60 warps, then the pattern starts.
+        await waitForTwining(page, 1);
+        assert.match(await visibleTestId(page, 'guide-twining-steps').innerText(), /At warp 60, take both strands around it and turn back\./);
+        await throughStartTwining(page);
+        const warps = await page.evaluate(() => {
+          const { state } = JSON.parse(localStorage.getItem('oh-a-twill/v1/projects'));
+          return state.projects[state.order[0]].warps;
+        });
+        assert.equal(warps, 60);
+        assert.equal(await startHint(page), 'Start: over 1 at warp 1');
+        await rowDone(page, 1);
+        await waitForRow(page, 2);
+        assert.equal(await startHint(page), 'Start: over 1 at warp 60');
+        assertNoErrors(errors, 'warps from stitch page');
+        await context.close();
+      });
+
       it('← and → move rows, but not while typing in the warp field', T, async () => {
         const { page, errors, context } = await openApp(browser, vp);
         const id = await quickStart(page);

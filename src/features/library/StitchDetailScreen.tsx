@@ -113,7 +113,7 @@ function StitchDetail({ stitch }: { stitch: Stitch }) {
               fullWidth
               label={copy.startWeaving}
               trailingIcon="chevron-right"
-              onPress={() => router.push(`/project/new?stitch=${stitch.id}`)}
+              onPress={() => router.push(`/project/new?stitch=${stitch.id}&warps=${warps}`)}
               testID="start-weaving"
             />
           }
