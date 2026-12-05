@@ -1,6 +1,6 @@
 import { TWILL, stats, threaded, type ColorKey, type PatternSetup, type Structure } from '@/engine';
 
-import { colorOrderSegments, describeColorOrder, mathItems, mathText, mergeRuns, repeatLabels, repeatRowLabels, warpColorsFor, warpNumberLabels } from './helpers';
+import { colorOrderSegments, describeColorOrder, shadeOf, twiningEdges, mathItems, mathText, mergeRuns, repeatLabels, repeatRowLabels, warpColorsFor, warpNumberLabels } from './helpers';
 
 const A: ColorKey = 0;
 const B: ColorKey = 1;
@@ -162,5 +162,24 @@ describe('describeColorOrder', () => {
   it('mixes solid runs and alternations, and ends on a single thread', () => {
     expect(describeColorOrder([A, A, B, A, B, B])).toBe('2 Color A, then 3 threads alternating Color B and Color A, starting with B, then 1 Color B');
     expect(describeColorOrder([A])).toBe('1 Color A');
+  });
+});
+
+describe('twining helpers', () => {
+  it('twiningEdges: row 1 from the start edge, row 2 back to it', () => {
+    expect(twiningEdges(1, true, 24)).toEqual({ ltr: true, from: 1, to: 24 });
+    expect(twiningEdges(2, true, 24)).toEqual({ ltr: false, from: 24, to: 1 });
+    expect(twiningEdges(1, false, 24)).toEqual({ ltr: false, from: 24, to: 1 });
+    expect(twiningEdges(2, false, 24)).toEqual({ ltr: true, from: 1, to: 24 });
+  });
+
+  it('shadeOf: a different, valid shade (darker for light yarn, lighter for dark yarn)', () => {
+    const light = shadeOf('#9BD8A9');
+    const dark = shadeOf('#41413F');
+    expect(light).toMatch(/^#[0-9a-f]{6}$/);
+    expect(light).not.toBe('#9bd8a9');
+    expect(parseInt(light.slice(1, 3), 16)).toBeLessThan(0x9b);
+    expect(parseInt(dark.slice(1, 3), 16)).toBeGreaterThan(0x41);
+    expect(shadeOf('nope')).toBe('nope');
   });
 });

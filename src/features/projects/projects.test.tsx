@@ -70,6 +70,31 @@ describe('fit hint', () => {
     ).toBeTruthy();
   });
 
+  it('starts new projects with twining on, and can turn it off', async () => {
+    await render(<ProjectSetupScreen stitchId="twill22" />);
+    const toggle = screen.getByTestId('setup-twining');
+    expect(toggle.props.accessibilityState.checked).toBe(true);
+    expect(screen.getByText('2 rows of twining before row 1 and after your last row, to lock the edges.')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Start weaving'));
+    const id = useProjects.getState().order[0];
+    expect(useProjects.getState().projects[id].twining).toEqual({ enabled: true, phase: 'start', row: 1 });
+
+    await render(<ProjectSetupScreen stitchId="plain" />);
+    await fireEvent.press(screen.getByTestId('setup-twining'));
+    await fireEvent.press(screen.getByText('Start weaving'));
+    const id2 = useProjects.getState().order[0];
+    expect(useProjects.getState().projects[id2].twining.enabled).toBe(false);
+  });
+
+  it('edits twining on an existing project straight away', async () => {
+    const id = useProjects.getState().createPattern({ stitchId: 'twill22', name: 'T', twining: false });
+    useProjects.getState().setRow(id, 5);
+    await render(<ProjectSetupScreen projectId={id} />);
+    await fireEvent.press(screen.getByTestId('setup-twining'));
+    expect(useProjects.getState().projects[id].twining).toEqual({ enabled: true, phase: 'weave', row: 1 });
+    expect(useProjects.getState().projects[id].row).toBe(5);
+  });
+
   it('shows no color order for a one-color stitch', async () => {
     await render(<ProjectSetupScreen stitchId="twill22" />);
     expect(screen.queryByTestId('setup-warp-order')).toBeNull();
@@ -257,6 +282,19 @@ describe('ProjectsScreen', () => {
 });
 
 describe('SettingsScreen', () => {
+  it('is “App settings”, with a back button', async () => {
+    await render(<SettingsScreen />);
+    expect(screen.getByRole('header', { name: 'App settings' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+  });
+
+  it('opens from the gear on Projects', async () => {
+    await render(<ProjectsScreen />);
+    const gear = screen.getByRole('button', { name: 'App settings' });
+    await fireEvent.press(gear);
+    expect(mockedRouter.push).toHaveBeenCalledWith('/settings');
+  });
+
   it('writes every change to the settings store, clamped', async () => {
     await render(<SettingsScreen />);
     await fireEvent.press(screen.getByLabelText('More warps'));

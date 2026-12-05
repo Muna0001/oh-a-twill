@@ -18,6 +18,14 @@ export const guideCopy = {
   rowDone: 'Row done',
   backToRow1: 'Back to row 1',
 
+  twining: (n: 1 | 2): string => `Twining ${n} of 2`,
+  finishWeaving: 'Finish weaving',
+  finishTitle: 'Finish with 2 rows of twining?',
+  finishMessage: 'You can come back to the pattern if you change your mind.',
+  finished: 'Finished',
+  finishedSub: 'Your weaving is ready to come off the loom.',
+  keepWeaving: 'Keep weaving',
+
   setup: 'Project settings',
   setupHint: 'Change warps, start row, colors and edge',
 

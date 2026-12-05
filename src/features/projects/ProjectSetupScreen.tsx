@@ -5,7 +5,7 @@ import { View } from 'react-native';
 import { tileRowName, type PatternSetup, type Side, type Stitch } from '@/engine';
 import { getStitch } from '@/catalog';
 import { useProject, useProjects, useSettings, type PatternProject } from '@/store';
-import { BottomBar, Button, Chip, ColorField, EmptyState, Header, Panel, Screen, Segmented, Stepper, Text, TextField, useTheme } from '@/ui';
+import { BottomBar, Button, Checkbox, Chip, ColorField, EmptyState, Header, Panel, Screen, Segmented, Stepper, Text, TextField, useTheme } from '@/ui';
 import { ColorOrder, TilePreview } from '@/weave';
 
 import { copy } from './copy';
@@ -85,6 +85,7 @@ function NewSetup({ stitch }: { stitch: Stitch }) {
     };
   });
   const [name, setName] = useState('');
+  const [twining, setTwining] = useState(true);
 
   const apply = (patch: Patch) =>
     setValues((v) => ({
@@ -100,6 +101,7 @@ function NewSetup({ stitch }: { stitch: Stitch }) {
       warps: values.warps,
       setup: values.setup,
       colors: values.colors,
+      twining,
     });
     open(id);
     router.replace(`/project/${id}`);
@@ -113,6 +115,8 @@ function NewSetup({ stitch }: { stitch: Stitch }) {
       onChange={apply}
       name={name}
       onName={setName}
+      twining={twining}
+      onTwining={setTwining}
       primary={copy.setup.startWeaving}
       onPrimary={start}
       onClose={() => backOr(`/stitch/${stitch.id}`)}
@@ -123,6 +127,7 @@ function NewSetup({ stitch }: { stitch: Stitch }) {
 function EditSetup({ project, stitch }: { project: PatternProject; stitch: Stitch }) {
   const updatePattern = useProjects((s) => s.updatePattern);
   const rename = useProjects((s) => s.rename);
+  const setTwining = useProjects((s) => s.setTwining);
   const [name, setName] = useState(project.name);
 
   const commitName = () => {
@@ -144,6 +149,8 @@ function EditSetup({ project, stitch }: { project: PatternProject; stitch: Stitc
       name={name}
       onName={setName}
       onNameCommit={commitName}
+      twining={project.twining.enabled}
+      onTwining={(on) => setTwining(project.id, on)}
       row={project.row}
       existing
       primary={copy.setup.done}
@@ -161,6 +168,9 @@ type SetupFormProps = {
   name: string;
   onName: (name: string) => void;
   onNameCommit?: () => void;
+  /** Start and finish with twining. */
+  twining: boolean;
+  onTwining: (enabled: boolean) => void;
   /** Current row of an existing project. */
   row?: number;
   existing?: boolean;
@@ -169,7 +179,7 @@ type SetupFormProps = {
   onClose: () => void;
 };
 
-function SetupForm({ title, stitch, values, onChange, name, onName, onNameCommit, row = 1, existing = false, primary, onPrimary, onClose }: SetupFormProps) {
+function SetupForm({ title, stitch, values, onChange, name, onName, onNameCommit, twining, onTwining, row = 1, existing = false, primary, onPrimary, onClose }: SetupFormProps) {
   const theme = useTheme();
   const { warps, setup, colors } = values;
   const tileRows = stitch.tile.length;
@@ -269,6 +279,10 @@ function SetupForm({ title, stitch, values, onChange, name, onName, onNameCommit
             value={setup.side}
             onChange={(side) => onChange({ setup: { side } })}
           />
+        </Field>
+
+        <Field label={copy.setup.twiningField}>
+          <Checkbox checked={twining} onChange={onTwining} label={copy.setup.twiningLabel} hint={copy.setup.twiningHint} testID="setup-twining" />
         </Field>
 
         <Field label={copy.setup.nameLabel} hint={existing ? undefined : copy.setup.nameHint}>

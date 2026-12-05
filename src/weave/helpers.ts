@@ -196,3 +196,22 @@ export function describeColorOrder(order: readonly ColorKey[], kind: 'warp' | 'w
     .map((p) => ('text' in p ? p.text : weaveCopy.colorName(p.color)))
     .join('');
 }
+
+/** A second strand colour for twining: the yarn a step lighter, or darker when it is already light. */
+export function shadeOf(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  const target = lum > 0.55 ? 0 : 255;
+  const t = lum > 0.55 ? 0.28 : 0.35;
+  const out = rgb.map((c) => Math.round(c + (target - c) * t));
+  return `#${out.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Where twining row `row` (1 or 2) starts and ends, given where row 1 starts. */
+export function twiningEdges(row: 1 | 2, startLtr: boolean, warps: number): { ltr: boolean; from: number; to: number } {
+  const ltr = row === 1 ? startLtr : !startLtr;
+  return ltr ? { ltr, from: 1, to: warps } : { ltr, from: warps, to: 1 };
+}

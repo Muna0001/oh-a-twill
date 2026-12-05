@@ -36,7 +36,8 @@ export function SettingsScreen() {
   const set = s.set;
 
   return (
-    <Screen scroll header={<Header title={copy.settings.title} />} testID="settings-screen">
+    // A stack screen over the tabs: Back returns to where the gear was (or Stitches on a fresh load).
+    <Screen scroll edges={['top', 'bottom']} header={<Header title={copy.settings.title} back />} testID="settings-screen">
       <Panel style={{ gap: theme.spacing.xl }}>
         <Text variant="heading">{copy.settings.newProjects}</Text>
         <Field label={copy.settings.defaultWarps}>

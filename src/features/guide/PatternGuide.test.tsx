@@ -39,13 +39,15 @@ jest.mock('@/platform', () => ({
 
 const hidden = { includeHiddenElements: true };
 
-function create(stitchId = 'twill22', opts: { warps?: number; row?: number; side?: 'left' | 'right' } = {}): string {
+/** A pattern project, twining off unless `opts.twining` (the twining tests turn it on). */
+function create(stitchId = 'twill22', opts: { warps?: number; row?: number; side?: 'left' | 'right'; twining?: boolean } = {}): string {
   const id = useProjects.getState().createPattern({
     stitchId,
     name: getStitch(stitchId)?.name ?? stitchId,
     warps: opts.warps ?? 24,
     setup: { side: opts.side ?? 'left' },
     row: opts.row,
+    twining: opts.twining ?? false,
   });
   return id;
 }
@@ -275,5 +277,88 @@ describe('PatternGuide', () => {
     expect(screen.getByText('Stitch not found')).toBeTruthy();
     await fireEvent.press(screen.getByText('Go to projects'));
     expect(mockRouter.replace).toHaveBeenCalledWith('/projects');
+  });
+
+  describe('twining', () => {
+    const phaseOf = (id: string) => useProjects.getState().projects[id]!.twining;
+    const answerAlert = (answer: 'ok' | 'cancel') =>
+      jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+        buttons!.find((b) => (answer === 'cancel' ? b.style === 'cancel' : b.style !== 'cancel'))!.onPress!();
+      });
+
+    it('starts with two twining rows, then row 1; Back on row 1 goes back into them', async () => {
+      const id = create('twill22', { twining: true, side: 'left' });
+      await render(<PatternGuide projectId={id} />);
+      expect(screen.getByTestId('guide-twining-title')).toHaveTextContent('Twining 1 of 2');
+      expect(screen.getByTestId('guide-twining-phase')).toHaveTextContent('Start');
+      expect(screen.getByText('Loop the fold around warp 1, so one strand lies in front of the warps and one behind.')).toBeTruthy();
+      expect(screen.getByText('At warp 24, take both strands around it and turn back.')).toBeTruthy();
+      expect(screen.getByLabelText('Left to right')).toBeTruthy();
+      expect(screen.getByLabelText('Previous row')).toBeDisabled();
+      expect(screen.getByTestId('guide-bar')).toHaveTextContent(/Twining 1 of 2/);
+
+      await fireEvent.press(screen.getByText('Row done'));
+      expect(screen.getByTestId('guide-twining-title')).toHaveTextContent('Twining 2 of 2');
+      expect(screen.getByLabelText('Right to left')).toBeTruthy();
+      expect(screen.getByText('At warp 1, finish with both strands at the back.')).toBeTruthy();
+      expect(screen.getByText('Push both rows down snugly against the bottom of the loom.')).toBeTruthy();
+
+      await fireEvent.press(screen.getByText('Row done'));
+      expect(screen.getByTestId('guide-row')).toHaveTextContent('Row 1');
+      expect(phaseOf(id).phase).toBe('weave');
+      expect(screen.getByLabelText('Previous row')).not.toBeDisabled();
+      await fireEvent.press(screen.getByLabelText('Previous row'));
+      expect(screen.getByTestId('guide-twining-title')).toHaveTextContent('Twining 2 of 2');
+    });
+
+    it('a right-edge start twines from warp 24', async () => {
+      const id = create('twill22', { twining: true, side: 'right' });
+      await render(<PatternGuide projectId={id} />);
+      expect(screen.getByText('Loop the fold around warp 24, so one strand lies in front of the warps and one behind.')).toBeTruthy();
+      expect(screen.getByLabelText('Right to left')).toBeTruthy();
+    });
+
+    it('Finish weaving asks, then finishes with two twining rows, Finished, and Keep weaving', async () => {
+      const id = create('twill22', { twining: true, row: 6 });
+      useProjects.getState().setRow(id, 6);
+      await render(<PatternGuide projectId={id} />);
+
+      let alert = answerAlert('cancel');
+      await fireEvent.press(screen.getByText('Finish weaving'));
+      expect(alert.mock.calls[0][0]).toBe('Finish with 2 rows of twining?');
+      expect(alert.mock.calls[0][1]).toBe('You can come back to the pattern if you change your mind.');
+      expect(phaseOf(id).phase).toBe('weave');
+      alert.mockRestore();
+
+      alert = answerAlert('ok');
+      await fireEvent.press(screen.getByText('Finish weaving'));
+      expect(phaseOf(id)).toMatchObject({ phase: 'end', row: 1 });
+      expect(screen.getByTestId('guide-twining-phase')).toHaveTextContent('Finish');
+      // Row 5 (the last one woven) went left to right on 2/2 twill from the left, so the finish starts at warp 24.
+      expect(rowInfo(getStitch('twill22')!, { start: 0, mirror: false, side: 'left' }, 24, 5).ltr).toBe(true);
+      expect(screen.getByText('Loop the fold around warp 24, so one strand lies in front of the warps and one behind.')).toBeTruthy();
+
+      await fireEvent.press(screen.getByText('Row done'));
+      expect(screen.getByText('Push both rows down snugly onto your last row. Leave tails at least 10 cm (4 in) long to weave in later.')).toBeTruthy();
+      await fireEvent.press(screen.getByText('Row done'));
+      expect(screen.getByTestId('guide-done')).toHaveTextContent(/^Finished/);
+      expect(screen.getByText('Your weaving is ready to come off the loom.')).toBeTruthy();
+      expect(screen.getByTestId('guide-next')).toBeDisabled();
+
+      await fireEvent.press(screen.getByText('Keep weaving'));
+      expect(screen.getByTestId('guide-row')).toHaveTextContent('Row 6');
+      expect(phaseOf(id).phase).toBe('weave');
+    });
+
+    it('without twining, Finish weaving goes straight to Finished without asking', async () => {
+      const alert = jest.spyOn(Alert, 'alert');
+      const id = create('twill22', { row: 4 });
+      await render(<PatternGuide projectId={id} />);
+      await fireEvent.press(screen.getByText('Finish weaving'));
+      expect(alert).not.toHaveBeenCalled();
+      expect(screen.getByTestId('guide-done')).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText('Previous row'));
+      expect(screen.getByTestId('guide-row')).toHaveTextContent('Row 4');
+    });
   });
 });

@@ -10,6 +10,7 @@ import { TilePreview } from '@/weave';
 
 import { copy } from './copy';
 import { pictureHeight, shortDate } from './helpers';
+import { AppSettingsButton } from './parts';
 
 const THUMB = 64;
 
@@ -31,7 +32,7 @@ export function ProjectsScreen() {
   };
 
   return (
-    <Screen scroll header={<Header title={copy.projects.title} />}>
+    <Screen scroll header={<Header title={copy.projects.title} right={<AppSettingsButton />} />}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm, marginBottom: theme.spacing.xl }}>
         <Button variant="primary" icon="photo" label={copy.projects.newFromPicture} onPress={newFromPicture} />
         <Button icon="squares-2x2" label={copy.projects.newFromStitch} onPress={() => router.navigate('/')} />
@@ -54,7 +55,12 @@ export function ProjectsScreen() {
 }
 
 function statusFor(p: Project): { text: string; finished: boolean } {
-  if (p.kind === 'pattern') return { text: copy.projects.status(p.row, p.warps), finished: false };
+  const { phase, row: twiningRow } = p.twining;
+  if (p.kind === 'picture' && !p.imageUri) return { text: copy.projects.noPicture, finished: false };
+  if (phase === 'start' || phase === 'end') return { text: copy.projects.twining(twiningRow, p.warps), finished: false };
+  if (p.kind === 'pattern') {
+    return phase === 'done' ? { text: copy.projects.finished(p.warps), finished: true } : { text: copy.projects.status(p.row, p.warps), finished: false };
+  }
   const H = pictureHeight(p);
   if (!p.imageUri) return { text: copy.projects.noPicture, finished: false };
   if (H !== null && p.row > H) return { text: copy.projects.finished(p.warps), finished: true };

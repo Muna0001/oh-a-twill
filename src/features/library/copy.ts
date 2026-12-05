@@ -30,6 +30,9 @@ export const libraryCopy = {
   continueLabel: 'Continue',
   rowAndWarps: (row: number, warps: number) => `Row ${row} · ${warps} warps`,
   pictureRowAndWarps: (row: number, warps: number) => `Picture · row ${row} · ${warps} warps`,
+  twiningAndWarps: (n: number, warps: number) => `Twining ${n} of 2 · ${warps} warps`,
+  finishedAndWarps: (warps: number) => `Finished · ${warps} warps`,
+  twiningNote: 'Start weaving to add twining at the start and end.',
   continueButton: 'Continue weaving',
   continueA11y: (name: string) => `Continue weaving ${name}`,
 

@@ -19,9 +19,6 @@ export default function TabsLayout() {
           <TabTrigger name="projects" href="/projects" asChild>
             <TabBarItem icon="queue-list" label="Projects" />
           </TabTrigger>
-          <TabTrigger name="settings" href="/settings" asChild>
-            <TabBarItem icon="cog-6-tooth" label="Settings" />
-          </TabTrigger>
         </TabBarFrame>
       </TabList>
     </Tabs>

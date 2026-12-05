@@ -54,6 +54,10 @@ export const pictureCopy = {
   weaveEach: 'Weave each section across and back with its color.',
   restart: 'Back to row 1',
   finished: 'Finished',
+  twining: (n: 1 | 2): string => `Twining ${n} of 2`,
+  twiningLabel: 'Start and finish with twining',
+  twiningHint: '2 rows of twining before row 1 and after your last row, to lock the edges.',
+  twiningField: 'Twining',
   finishedSub: (H: number): string => `All ${H} rows are woven. Nice work.`,
 
   /* Woven preview */

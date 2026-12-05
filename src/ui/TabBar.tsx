@@ -7,7 +7,7 @@ import type { IconName } from './Icon';
 import { TabBarFrame, TabBarItem } from './TabBarParts';
 import { useTheme } from './theme';
 
-type TabHref = '/' | '/projects' | '/settings';
+type TabHref = '/' | '/projects';
 
 type ItemProps = TabTriggerSlotProps & { icon: IconName; label: string; to: TabHref };
 
@@ -48,9 +48,6 @@ export function TabBar() {
         </TabTrigger>
         <TabTrigger name="projects" href="/projects" asChild>
           <Item icon="queue-list" label={uiCopy.tabs.projects} to="/projects" />
-        </TabTrigger>
-        <TabTrigger name="settings" href="/settings" asChild>
-          <Item icon="cog-6-tooth" label={uiCopy.tabs.settings} to="/settings" />
         </TabTrigger>
       </TabList>
     </TabBarFrame>

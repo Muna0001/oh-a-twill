@@ -214,6 +214,12 @@ async function main() {
       await visible(page, 'guide-next').waitFor();
       projectPath = new URL(page.url()).pathname;
       assert.match(projectPath, new RegExp(`^${BASE}/project/[^/]+$`));
+      // A new project starts with two rows of twining, then pattern row 1.
+      await visible(page, 'guide-twining').waitFor();
+      await visible(page, 'guide-next').click();
+      await page.waitForFunction(() => /2 of 2/.test(document.querySelector('[data-testid="guide-twining-title"]')?.textContent ?? ''));
+      await visible(page, 'guide-next').click();
+      await visible(page, 'guide-row').waitFor();
       assert.match(await visible(page, 'guide-row').innerText(), /\b1\b/);
     });
 
