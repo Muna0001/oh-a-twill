@@ -53,6 +53,12 @@ export const V2 = {
   mergeDistance: 0.06,
   /** k-means is fitted on at most this many pixels, picked with the fixed-seed PRNG. */
   fitPixels: 20000,
+  /** Trading a near-duplicate for a missed colour (see `trade`): pixels this far from every colour... */
+  tradeFar: 0.12,
+  /** ...at least this share of them... */
+  tradeShare: 0.01,
+  /** ...and two colours this close. */
+  tradeNear: 0.12,
   /** k-means++ starts per fit (the best is kept). */
   fitStarts: 4,
   kmeansIterations: 16,
@@ -574,7 +580,97 @@ function fitOnce(lab: Float32Array, usable: Uint8Array, n: number, K0: number, r
     }
     if (fit.K === K0) break;
   }
-  return fit as { cent: Float32Array; K: number; counts: Uint32Array };
+  return trade(pts, m, fit as { cent: Float32Array; K: number; counts: Uint32Array }, K0);
+}
+
+/** Squared distance from point i to its nearest centroid. */
+function nearestD2(pts: Float32Array, i: number, C: Float32Array, K: number): number {
+  let bd = 1e30;
+  for (let k = 0; k < K; k++) {
+    const a = pts[i * 3] - C[k * 3];
+    const b = pts[i * 3 + 1] - C[k * 3 + 1];
+    const c = pts[i * 3 + 2] - C[k * 3 + 2];
+    const d = a * a + b * b + c * c;
+    if (d < bd) bd = d;
+  }
+  return bd;
+}
+
+/** The fitted points far (more than `V2.tradeFar`) from every centroid. */
+function farPoints(pts: Float32Array, m: number, C: Float32Array, K: number): number[] {
+  const far: number[] = [];
+  const t = V2.tradeFar * V2.tradeFar;
+  for (let i = 0; i < m; i++) if (nearestD2(pts, i, C, K) > t) far.push(i);
+  return far;
+}
+
+/**
+ * A small but clearly distinct colour beats a near-duplicate shade (a flower's yellow
+ * centre against a second green). While at least `V2.tradeShare` of the fitted pixels
+ * are far from every colour and the two closest colours are within `V2.tradeNear`,
+ * merge that pair, seed the freed slot in the far pixels, and re-fit. A trade is kept
+ * only when it leaves fewer far pixels. At most K rounds; deterministic.
+ */
+function trade(
+  pts: Float32Array,
+  m: number,
+  fit: { cent: Float32Array; K: number; counts: Uint32Array },
+  K0: number,
+): { cent: Float32Array; K: number; counts: Uint32Array } {
+  let cur = fit;
+  for (let round = 0; round < K0; round++) {
+    const far = farPoints(pts, m, cur.cent, cur.K);
+    if (far.length < m * V2.tradeShare || cur.K < 2) break;
+    // The closest pair.
+    let bi = -1;
+    let bj = -1;
+    let bd = V2.tradeNear * V2.tradeNear;
+    for (let i = 0; i < cur.K; i++) {
+      for (let j = i + 1; j < cur.K; j++) {
+        const a = cur.cent[i * 3] - cur.cent[j * 3];
+        const b = cur.cent[i * 3 + 1] - cur.cent[j * 3 + 1];
+        const c = cur.cent[i * 3 + 2] - cur.cent[j * 3 + 2];
+        const d = a * a + b * b + c * c;
+        if (d < bd) {
+          bd = d;
+          bi = i;
+          bj = j;
+        }
+      }
+    }
+    if (bi < 0) break;
+    // The seed: the far pixel nearest the far pixels' mean (a real colour in the middle of them).
+    const mean = [0, 0, 0];
+    for (const i of far) for (let ch = 0; ch < 3; ch++) mean[ch] += pts[i * 3 + ch] / far.length;
+    let seed = far[0];
+    let sd = 1e30;
+    for (const i of far) {
+      const d = (pts[i * 3] - mean[0]) ** 2 + (pts[i * 3 + 1] - mean[1]) ** 2 + (pts[i * 3 + 2] - mean[2]) ** 2;
+      if (d < sd) {
+        sd = d;
+        seed = i;
+      }
+    }
+    const ni = cur.counts[bi];
+    const nj = cur.counts[bj];
+    const next = new Float32Array(cur.K * 3);
+    for (let c = 0, o = 0; c < cur.K; c++) {
+      if (c === bj) continue;
+      if (c === bi) {
+        for (let ch = 0; ch < 3; ch++) next[o * 3 + ch] = (cur.cent[bi * 3 + ch] * ni + cur.cent[bj * 3 + ch] * nj) / M.max(1, ni + nj);
+      } else {
+        next.set(cur.cent.subarray(c * 3, c * 3 + 3), o * 3);
+      }
+      o++;
+    }
+    next.set(pts.subarray(seed * 3, seed * 3 + 3), (cur.K - 1) * 3);
+    const L = new Uint8Array(m);
+    const counts = lloyd(pts, m, next, cur.K, V2.kmeansIterations, L);
+    const cand = mergeClose(pts, m, next, cur.K, counts);
+    if (cand.K < cur.K || farPoints(pts, m, cand.cent, cand.K).length >= far.length) break;
+    cur = cand;
+  }
+  return cur;
 }
 
 /** Mean squared distance of the points to their nearest centroid, leaving out blends (see `classify`). */

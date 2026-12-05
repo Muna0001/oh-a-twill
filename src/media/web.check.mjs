@@ -121,6 +121,10 @@ try {
     const v2 = await media.buildPicture({ ...params, k: 4, algo: 2 });
     const v2w = await media.buildPicture({ ...params, k: 4, algo: 2, warps: 40 });
     const v2k = await media.buildPicture({ ...params, k: 3, algo: 2, warps: 40 });
+    // The yellow centre (warp 12, about row 11 from the top) survives at k = 4, as in v1.
+    out.v2centre = v2.palette[v2.grid[11 * 24 + 12]]?.name;
+    const v2k3 = await media.buildPicture({ ...params, k: 3, algo: 2 });
+    out.v2k3 = v2k3.palette.map((c) => c.name);
     out.v2 = { H: v2.H, colors: v2.palette.map((c) => c.name), level: v2.analysis?.level, score: v2.analysis?.score, rec: v2.analysis?.recommendedWarps, reasons: v2.analysis?.reasons.map((r) => r.code), H40: v2w.H, k3: v2k.palette.length, reads, v1Analysis: pic.analysis };
     // A crop: the left half, top 60 %. Rows follow the crop's shape.
     reads = 0;
@@ -198,6 +202,8 @@ try {
   check('changing k and tidy does not read the picture again', r.readsSameSize === 0 && r.k3 === 3, `reads: ${r.readsSameSize}`);
   check('changing rows reads once', r.readsNewRows === 1 && r.rows12.H === 12 && r.rows12.autoH === 30 && r.rows12.cells === 288);
   check('v2: the flower weaves well at 24 warps', r.v2.level === 'good' && r.v2.reasons.length === 0, JSON.stringify(r.v2));
+  check('v2: the flower keeps its yellow centre at k = 4', r.v2.colors.some((n) => /yellow/i.test(n) && !/light/i.test(n)) && /yellow/i.test(r.v2centre ?? ''), `${r.v2.colors.join(', ')}; centre ${r.v2centre}`);
+  check('v2: at k = 3, red, cream and green', /red/i.test(r.v2k3.join()) && /green/i.test(r.v2k3.join()) && r.v2k3.length === 3, r.v2k3.join(', '));
   check('v2: one source read; warps and k do not read again', r.v2.reads === 1 && r.v2.H === 30 && r.v2.H40 === 50 && r.v2.k3 === 3, JSON.stringify(r.v2));
   check('v1 builds carry no analysis', r.v2.v1Analysis === null);
   check('a crop sets the shape (24 warps over 120 x 180 px: 36 rows), for v1 and v2', r.crop.H === 36 && r.crop.autoH === 36 && r.crop.v1H === 36 && r.crop.reads === 2, JSON.stringify(r.crop));

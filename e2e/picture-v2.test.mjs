@@ -78,6 +78,9 @@ for (const { name, browser } of list) {
         assert.match(text, /How this will weave/);
         assert.match(text, /Looks good/);
         assert.match(text, /Clear shapes at 24 warps\./);
+        // The small yellow centre keeps its own yarn color at the default 4 colors.
+        const palette = await page.getByRole('list', { name: 'Yarn colors' }).locator('visible=true').first().innerText();
+        assert.match(palette, /(^|\n)Yellow(\n|$)/, palette);
         assert.equal(await page.locator('[data-testid="picture-use-warps"]:visible').count(), 0);
         assert.ok(await visibleTestId(page, 'picture-twining').isVisible());
         assert.ok(!(await visibleTestId(page, 'picture-next').isDisabled()));

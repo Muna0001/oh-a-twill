@@ -408,7 +408,7 @@ describe('PictureGuide: picture matching v2', () => {
 
   it('a picture made before v2 offers better matching: "Keep current" changes nothing, "Use it" starts again', async () => {
     withAnalysis(() => analysis({}));
-    const id = seed(); // twining off: an existing weave, algo 1
+    const id = seed({ algo: 1 }); // a picture made before v2
     useProjects.getState().setRow(id, 3);
     await render(<PictureGuide projectId={id} />);
     await settle();

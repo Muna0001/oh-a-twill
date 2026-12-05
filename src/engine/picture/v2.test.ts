@@ -190,6 +190,40 @@ describe('palette', () => {
     expect(g.palette.map((p) => p.count)).toEqual([48, 48]);
   });
 
+  test('a small, clearly distinct colour beats a near-duplicate shade (the flower\u2019s yellow centre)', () => {
+    // Cream field, a red band, two close greens (ΔE about 0.1) and a small yellow disc (~3 %).
+    const W = 200;
+    const H = 200;
+    const cream = [244, 235, 213];
+    const red = [214, 65, 83];
+    const green = [81, 152, 81];
+    const green2 = [63, 128, 72];
+    const yellow = [242, 187, 49];
+    expect(deltaE(rgbToOklab(green), rgbToOklab(green2))).toBeLessThan(0.12);
+    const px = new Float32Array(W * H * 3);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let c = cream;
+        if (y < 40) c = red;
+        else if (y >= 170 && x < 60) c = green;
+        else if (y >= 170 && x >= 60 && x < 100) c = green2;
+        if (Math.hypot(x - 140, y - 100) < 20) c = yellow;
+        px.set(c, (y * W + x) * 3);
+      }
+    }
+    const m = model({ W, H, px }, 4);
+    const pal = paletteLab(m);
+    const y0 = rgbToOklab(yellow);
+    expect(Math.min(...pal.map((c) => deltaE(c, y0)))).toBeLessThan(0.05);
+    const g = gridFromModel(m, 20, 20, true);
+    const centre = g.palette[g.grid[10 * 20 + 14]];
+    expect(centre.name).toMatch(/yellow/i);
+    // At k = 3 the big colours stay: cream, red and a green.
+    const three = paletteLab(model({ W, H, px }, 3));
+    for (const want of [cream, red]) expect(Math.min(...three.map((c) => deltaE(c, rgbToOklab(want))))).toBeLessThan(0.05);
+    expect(three.some((c) => c[1] < -0.05)).toBe(true);
+  });
+
   test('is deterministic: same input, same output', () => {
     const img = toSource(wovenPhoto(480, 640), WOVEN.motif);
     const a = quantizeV2(img.px, img.W, img.H, 40, 40, 4, true);
