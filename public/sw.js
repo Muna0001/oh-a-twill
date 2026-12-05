@@ -4,10 +4,13 @@
  * build's precache list (every file of the export, with its hashed name) and a version id.
  * The app has no runtime network calls, so everything it needs is in that list.
  *
- * - install: download the whole list into a cache named after the version. No skipWaiting:
- *   a new version waits until every tab of the old one is closed and takes over on the next
- *   launch, so a running session never mixes old and new bundles.
- * - activate: delete caches of older versions; claim open pages on the very first install.
+ * - install: download the whole list into a cache named after the version. No automatic
+ *   skipWaiting, so a running page never mixes old and new bundles under it.
+ * - message { type: 'skip-waiting' }: the page asks the waiting version to take over. It does
+ *   so at launch (nothing in progress yet) or when the person taps Reload on the "A new version
+ *   is ready." banner, then reloads once. This matters on iOS, where tabs and home-screen apps
+ *   are rarely fully closed, so "wait until every client is gone" could wait forever.
+ * - activate: delete caches of older versions; claim open pages.
  * - fetch: navigations get the cached index.html (every route works offline); other requests
  *   are cache-first (all bundles, fonts and images have content hashes in their names).
  * - message 'version': reply with the version, so the page can show "Updated" once.
@@ -36,6 +39,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'skip-waiting') {
+    self.skipWaiting();
+    return;
+  }
   if (event.data === 'version' && event.ports && event.ports[0]) {
     event.ports[0].postMessage(ready ? BUILD.version : null);
   }

@@ -3,8 +3,9 @@
 // Builds the Pages variant (base /oh-a-twill) into DIR (default: a fresh temp folder), serves it
 // the way GitHub Pages would (scripts/serve-dist.mjs with a base: 404.html for unknown paths),
 // and checks in Chromium: sub-path load, deep-link reload, manifest and icons, service worker
-// control, offline reload and deep link, quick start → Row done persisting offline, and the
-// one-time "Updated" notice after a new version takes over.
+// control, offline reload and deep link, quick start → Row done persisting offline, and updates:
+// a new version found on return to the app offers Reload (no reload under the person), a version
+// waiting at launch takes over with other tabs still open, "Updated" shows once, no reload loop.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -244,17 +245,91 @@ async function main() {
       await context.setOffline(false);
     });
 
-    await step('a new version takes over on the next launch and says "Updated" once', async () => {
+    // Publishing a new version = the same files with a new version id in sw.js.
+    const swPath = join(opts.out, 'sw.js');
+    const swV1 = await readFile(swPath, 'utf8');
+    const v1 = swV1.match(/"version":"([^"]+)"/)[1];
+    const deploy = async (suffix) => {
+      await writeFile(swPath, swV1.replace(`"version":"${v1}"`, `"version":"${v1}-${suffix}"`));
+      restoreSw = () => writeFile(swPath, swV1);
+      return `${v1}-${suffix}`;
+    };
+    const controllerVersion = (p) =>
+      p.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const ch = new MessageChannel();
+            ch.port1.onmessage = (e) => resolve(e.data);
+            navigator.serviceWorker.controller.postMessage('version', [ch.port2]);
+          }),
+      );
+    const ourCaches = async (p) => (await p.evaluate(() => caches.keys())).filter((k) => k.startsWith('oh-a-twill-'));
+    // Reloads after a switch: `expected`, or one more when the browser did not deliver the first
+    // skip-waiting request and the page reloaded to ask again (see pwa.web.ts). Then no more.
+    const assertSettled = async (p, loads, expected) => {
+      await p.waitForTimeout(4000);
+      const n = loads.n;
+      assert.ok(n === expected || n === expected + 1, `expected ${expected} reload(s), got ${n}`);
+      await p.waitForTimeout(4000);
+      assert.equal(loads.n, n, 'no reload loop');
+    };
+    const countLoads = (p) => {
+      const c = { n: 0 };
+      p.on('load', () => (c.n += 1));
+      return c;
+    };
+
+    let other;
+    await step('a new version found on return to the app offers Reload; Reload switches and says "Updated" once', async () => {
       await context.setOffline(false);
-      assert.equal(await visible(page, 'update-notice').count(), 0, 'no notice on first install');
-      // Publish a "new version": same files, different version id.
-      const swPath = join(opts.out, 'sw.js');
-      const sw = await readFile(swPath, 'utf8');
-      const next = sw.replace(/"version":"([^"]+)"/, (_, v) => `"version":"${v}-next"`);
-      assert.notEqual(next, sw);
-      await writeFile(swPath, next);
-      restoreSw = () => writeFile(swPath, sw);
-      // An open page finds the update; it installs and waits while the old version runs.
+      await page.goto(`${origin}${projectPath}`);
+      await ready(page);
+      await waitForController(page);
+      assert.equal(await controllerVersion(page), v1);
+      assert.equal(await visible(page, 'update-notice').count(), 0, 'no "Updated" on first install');
+      // A second tab stays open the whole time: updates must not wait for it to close.
+      other = await context.newPage();
+      watch(other);
+      await other.goto(`${app}/`);
+      await ready(other);
+      const v2 = await deploy('v2');
+      const loads = countLoads(page);
+      // The home-screen app comes back to the foreground (more than a minute after the last check).
+      await page.evaluate(() => {
+        const real = Date.now.bind(Date);
+        Date.now = () => real() + 120_000;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await visible(page, 'update-ready').waitFor({ timeout: 15000 });
+      assert.equal(loads.n, 0, 'not reloaded under the person');
+      assert.equal(await controllerVersion(page), v1, 'still the old version until Reload');
+      await Promise.all([page.waitForEvent('load'), visible(page, 'update-reload').click()]);
+      await ready(page);
+      await visible(page, 'update-notice').waitFor({ timeout: 15000 });
+      assert.equal(await controllerVersion(page), v2);
+      assert.deepEqual(await ourCaches(page), [`oh-a-twill-${v2}`], 'old cache deleted');
+      // The place survived the reload: same project, same row.
+      assert.equal(new URL(page.url()).pathname, projectPath);
+      assert.match(await visible(page, 'guide-row').innerText(), /\b2\b/);
+      await visible(page, 'update-notice').click();
+      await visible(page, 'update-notice').waitFor({ state: 'detached' });
+      await assertSettled(page, loads, 1);
+      await page.reload();
+      await ready(page);
+      await page.waitForTimeout(1000);
+      assert.equal(await visible(page, 'update-notice').count(), 0, 'the notice shows only once');
+      // The other open tab is now under the new worker: it offers Reload rather than jumping.
+      await visible(other, 'update-ready').waitFor({ timeout: 10000 });
+      await Promise.all([other.waitForEvent('load'), visible(other, 'update-reload').click()]);
+      await ready(other);
+      assert.equal(await controllerVersion(other), v2);
+      await other.waitForTimeout(1000);
+      assert.equal(await visible(other, 'update-notice').count(), 0, '"Updated" already shown once');
+    });
+
+    await step('a version waiting at launch takes over on the next load, with other tabs open', async () => {
+      const v3 = await deploy('v3');
+      // Found in the background (as by a check), not yet applied.
       const waiting = await page.evaluate(async () => {
         const reg = await navigator.serviceWorker.getRegistration();
         await reg.update();
@@ -262,26 +337,34 @@ async function main() {
         if (w && w.state !== 'installed') await new Promise((r) => w.addEventListener('statechange', () => w.state === 'installed' && r()));
         return !!reg.waiting;
       });
-      assert.ok(waiting, 'new version waits while the app is open');
+      assert.ok(waiting, 'new version waits while the app is in use');
+      assert.equal(await controllerVersion(page), await controllerVersion(other));
+      // Next load (the tab in `other` stays open): switch at launch, reload once, say "Updated".
+      const loads = countLoads(page);
+      await page.reload();
+      await visible(page, 'update-notice').waitFor({ timeout: 15000 });
+      assert.equal(await controllerVersion(page), v3);
+      assert.deepEqual(await ourCaches(page), [`oh-a-twill-${v3}`]);
+      assert.equal(new URL(page.url()).pathname, projectPath);
+      assert.match(await visible(page, 'guide-row').innerText(), /\b2\b/);
+      await assertSettled(page, loads, 2);
+      assert.equal(await visible(page, 'update-ready').count(), 0, 'no Reload offer after the switch');
+    });
+
+    await step('offline still works after the switch', async () => {
+      await other.close();
+      await context.setOffline(true);
       await page.reload();
       await ready(page);
-      assert.equal(await visible(page, 'update-notice').count(), 0, 'still the old version while a tab stays open');
-      // Close the app, launch it again: the new version is in charge and says so once.
-      await page.close();
-      await new Promise((r) => setTimeout(r, 500));
-      page = await context.newPage();
-      watch(page);
-      await page.goto(`${app}/`);
-      await ready(page);
-      await visible(page, 'update-notice').waitFor({ timeout: 10000 });
-      const keys = await page.evaluate(() => caches.keys());
-      assert.equal(keys.filter((k) => k.startsWith('oh-a-twill-')).length, 1, 'old cache deleted');
-      await visible(page, 'update-notice').click();
-      await visible(page, 'update-notice').waitFor({ state: 'detached' });
+      await visible(page, 'guide-next').click();
+      await page.waitForFunction(() => /\b3\b/.test(document.querySelector('[data-testid="guide-row"]')?.textContent ?? ''));
       await page.reload();
       await ready(page);
-      await page.waitForTimeout(1000);
-      assert.equal(await visible(page, 'update-notice').count(), 0, 'the notice shows only once');
+      assert.match(await visible(page, 'guide-row').innerText(), /\b3\b/);
+      await page.goto(`${app}/stitch/basket`);
+      await ready(page);
+      await visible(page, 'favourite-toggle').waitFor();
+      await context.setOffline(false);
     });
 
     await step('no page errors', async () => {
