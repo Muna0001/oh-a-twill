@@ -212,7 +212,7 @@ for (const { name: browserName, browser } of list) {
         await cards.first().click();
         await visibleTestId(page, 'detail-preview').waitFor();
         await visibleTestId(page, 'start-weaving').click();
-        await page.waitForURL('**/project/new?stitch=hounds');
+        await page.waitForURL('**/project/new?stitch=hounds&warps=24');
         await page.getByText('3 repeats of 8, clean edges').locator('visible=true').first().waitFor();
         await press(page, 'Start weaving');
         await visibleTestId(page, 'pattern-guide').waitFor();
