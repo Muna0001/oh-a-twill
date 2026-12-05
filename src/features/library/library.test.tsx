@@ -245,10 +245,21 @@ describe('StitchDetailScreen', () => {
     expect(screen.getByLabelText('2 Color A, then 2 Color B. Repeat up the cloth.')).toBeTruthy();
   });
 
-  it('starts weaving with the stitch id', async () => {
+  it('starts weaving with the stitch id and the default warps', async () => {
     await render(<StitchDetailScreen id="hounds" />);
     await fireEvent.press(screen.getByTestId('start-weaving'));
-    expect(router.push).toHaveBeenCalledWith('/project/new?stitch=hounds');
+    expect(router.push).toHaveBeenCalledWith('/project/new?stitch=hounds&warps=24');
+  });
+
+  it('starts weaving with the warp count set in The math', async () => {
+    await render(<StitchDetailScreen id="plain" />);
+    await fireEvent.press(screen.getByLabelText('More warps'));
+    await fireEvent.press(screen.getByLabelText('More warps'));
+    const field = screen.getByLabelText('Number of warp threads');
+    await fireEvent.changeText(field, '60');
+    await fireEvent(field, 'blur');
+    await fireEvent.press(screen.getByTestId('start-weaving'));
+    expect(router.push).toHaveBeenLastCalledWith('/project/new?stitch=plain&warps=60');
   });
 
   it('toggles the favourite in the settings store', async () => {

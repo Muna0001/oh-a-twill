@@ -2,8 +2,8 @@ import { useLocalSearchParams } from 'expo-router';
 
 import { ProjectSetupScreen } from '@/features/projects';
 
-/** /project/new?stitch=<id> */
+/** /project/new?stitch=<id>&warps=<n> (warps optional: the count chosen on the stitch page) */
 export default function NewProjectRoute() {
-  const { stitch } = useLocalSearchParams<{ stitch?: string }>();
-  return <ProjectSetupScreen stitchId={stitch} />;
+  const { stitch, warps } = useLocalSearchParams<{ stitch?: string; warps?: string }>();
+  return <ProjectSetupScreen stitchId={stitch} initialWarps={warps} />;
 }

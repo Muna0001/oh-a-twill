@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 
-import { tileRowName, type PatternSetup, type Side, type Stitch } from '@/engine';
+import { LIMITS, tileRowName, type PatternSetup, type Side, type Stitch } from '@/engine';
 import { getStitch } from '@/catalog';
 import { useProject, useProjects, useSettings, type PatternProject } from '@/store';
 import { BottomBar, Button, Checkbox, Chip, ColorField, EmptyState, Header, Panel, Screen, Segmented, Stepper, Text, TextField, useTheme } from '@/ui';
@@ -32,7 +32,27 @@ const sideOptions = [
  * /project/new?stitch=<id> (nothing is saved until "Start weaving") and
  * /project/<id>/setup (every change is saved as it is made, under the store's reset rules).
  */
-export function ProjectSetupScreen({ projectId, stitchId }: { projectId?: string; stitchId?: string }) {
+/**
+ * A starting warp count from the URL (the count chosen on the stitch page): an integer, clamped
+ * to the limits. Anything else (missing, empty, not a whole number) gives null, so Settings decides.
+ */
+export function parseInitialWarps(v: unknown): number | null {
+  const raw = Array.isArray(v) ? v[0] : v;
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\s*-?\d+\s*$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || !Number.isInteger(n)) return null;
+  return Math.min(LIMITS.warps.max, Math.max(LIMITS.warps.min, n));
+}
+
+export function ProjectSetupScreen({
+  projectId,
+  stitchId,
+  initialWarps,
+}: {
+  projectId?: string;
+  stitchId?: string;
+  /** New projects only: the starting warp count (e.g. from the stitch page). Ignored for an existing project. */
+  initialWarps?: number | string | string[];
+}) {
   const project = useProject(projectId);
 
   if (projectId !== undefined) {
@@ -54,7 +74,7 @@ export function ProjectSetupScreen({ projectId, stitchId }: { projectId?: string
 
   const stitch = stitchId ? getStitch(stitchId) : undefined;
   if (!stitch) return <Missing title={copy.setup.stitchNotFoundTitle} message={copy.setup.stitchNotFoundMessage} label={copy.setup.toStitches} to="/" />;
-  return <NewSetup stitch={stitch} />;
+  return <NewSetup stitch={stitch} initialWarps={parseInitialWarps(initialWarps)} />;
 }
 
 function Missing({ title, message, label, to, onPress }: { title: string; message: string; label: string; to?: '/' | '/projects'; onPress?: () => void }) {
@@ -73,13 +93,13 @@ function CloseHeader({ title, onClose }: { title: string; onClose: () => void })
   return <Header title={title} right={<Button variant="link" icon="x-mark" accessibilityLabel={copy.setup.close} onPress={onClose} />} />;
 }
 
-function NewSetup({ stitch }: { stitch: Stitch }) {
+function NewSetup({ stitch, initialWarps }: { stitch: Stitch; initialWarps: number | null }) {
   const createPattern = useProjects((s) => s.createPattern);
   const open = useProjects((s) => s.open);
   const [values, setValues] = useState<Values>(() => {
     const settings = useSettings.getState();
     return {
-      warps: settings.defaultWarps,
+      warps: initialWarps ?? settings.defaultWarps,
       setup: { start: 0, mirror: false, side: settings.defaultSide },
       colors: [settings.defaultColors[0], settings.defaultColors[1]],
     };

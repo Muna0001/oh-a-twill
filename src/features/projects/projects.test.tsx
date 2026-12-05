@@ -70,6 +70,39 @@ describe('fit hint', () => {
     ).toBeTruthy();
   });
 
+  it('starts at the warp count passed from the stitch page', async () => {
+    await render(<ProjectSetupScreen stitchId="plain" initialWarps="60" />);
+    expect(screen.getByLabelText('Number of warp threads').props.value).toBe('60');
+    expect(screen.getByText('30 repeats of 2, clean edges')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Start weaving'));
+    const id = useProjects.getState().order[0];
+    expect(useProjects.getState().projects[id].warps).toBe(60);
+  });
+
+  it('clamps an out-of-range warp count and ignores junk', async () => {
+    useSettings.getState().set({ defaultWarps: 30 });
+    for (const [given, expected] of [
+      ['500', '120'],
+      ['2', '4'],
+      ['-7', '4'],
+      ['abc', '30'],
+      ['12.5', '30'],
+      ['', '30'],
+      [undefined, '30'],
+    ] as const) {
+      const { unmount } = await render(<ProjectSetupScreen stitchId="plain" initialWarps={given} />);
+      expect(screen.getByLabelText('Number of warp threads').props.value).toBe(expected);
+      await unmount();
+    }
+  });
+
+  it('ignores a passed warp count for an existing project', async () => {
+    const id = useProjects.getState().createPattern({ stitchId: 'plain', name: 'P', warps: 28 });
+    await render(<ProjectSetupScreen projectId={id} initialWarps="60" />);
+    expect(screen.getByLabelText('Number of warp threads').props.value).toBe('28');
+    expect(useProjects.getState().projects[id].warps).toBe(28);
+  });
+
   it('starts new projects with twining on, and can turn it off', async () => {
     await render(<ProjectSetupScreen stitchId="twill22" />);
     const toggle = screen.getByTestId('setup-twining');
