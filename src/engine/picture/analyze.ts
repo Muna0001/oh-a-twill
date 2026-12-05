@@ -43,7 +43,7 @@ export const ANALYSIS = {
   idealSide: 240,
   pixelWeight: 0.7,
   edgeWeight: 0.3,
-  good: 0.78,
+  good: 0.75,
   rough: 0.7,
   /** Warp step for the recommendation search. */
   warpStep: 4,

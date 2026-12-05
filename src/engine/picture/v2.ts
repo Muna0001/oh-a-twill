@@ -320,8 +320,13 @@ export interface PictureModel {
   prepared: PreparedPicture;
   /** The k that was asked for (2..8). */
   k: number;
-  /** OKLab centroids, K * 3. */
+  /** OKLab centroids, K * 3. Used for every distance. */
   centroids: Float32Array;
+  /**
+   * The colour shown for each cluster (swatch, hex, name), K * 3 OKLab: the yarn in
+   * the light, not its shadows (see `displayColors`). Null until worked out.
+   */
+  display?: Float32Array;
   K: number;
   /** The cluster with the most source pixels (the background, usually). */
   dominant: number;
@@ -665,6 +670,51 @@ function dropEmpty(cent: Float32Array, K: number, counts: Uint32Array): { cent: 
   return { cent: next, K: keep.length, counts: Uint32Array.from(keep.map((c) => counts[c])) };
 }
 
+/**
+ * The colour to show for each cluster: the median OKLab (per channel) of its flat
+ * pixels in the lighter half of the cluster, so a raised stitch's shaded side does
+ * not darken its yarn colour. Falls back to the centroid for a cluster with no flat
+ * pixels. Cached on the model; clustering and assignment still use the centroids.
+ */
+export function displayColors(model: PictureModel): Float32Array {
+  if (model.display) return model.display;
+  const { lab, flat, W, H } = model.prepared;
+  const n = W * H;
+  const labels = sourceLabels(model);
+  const K = model.K;
+  const out = Float32Array.from(model.centroids.subarray(0, K * 3));
+  const sizes = new Uint32Array(K);
+  for (let i = 0; i < n; i++) if (flat[i]) sizes[labels[i]]++;
+  for (let c = 0; c < K; c++) {
+    if (sizes[c] === 0) continue;
+    // At most ~20000 pixels per cluster, evenly strided (deterministic).
+    const step = M.max(1, M.floor(sizes[c] / 20000));
+    const Ls: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0, seen = 0; i < n; i++) {
+      if (!flat[i] || labels[i] !== c) continue;
+      if (seen++ % step) continue;
+      Ls.push(lab[i * 3]);
+      idx.push(i);
+    }
+    const sortedL = Float32Array.from(Ls).sort();
+    const midL = sortedL[sortedL.length >> 1];
+    const chans: number[][] = [[], [], []];
+    for (const i of idx) {
+      if (lab[i * 3] < midL) continue;
+      chans[0].push(lab[i * 3]);
+      chans[1].push(lab[i * 3 + 1]);
+      chans[2].push(lab[i * 3 + 2]);
+    }
+    for (let ch = 0; ch < 3; ch++) {
+      const v = Float32Array.from(chans[ch]).sort();
+      if (v.length) out[c * 3 + ch] = v[v.length >> 1];
+    }
+  }
+  model.display = out;
+  return out;
+}
+
 /** Every source pixel's cluster (cached on the model). */
 export function sourceLabels(model: PictureModel): Uint8Array {
   if (model.labels) return model.labels;
@@ -743,7 +793,8 @@ export function toPictureGrid(model: PictureModel, cells: Uint8Array, W: number,
   for (let i = 0; i < W * H; i++) grid[i] = remap[cells[i]];
   const used: Record<string, number> = {};
   const palette: PaletteColor[] = order.map((c) => {
-    const rgb = oklabToRgb([model.centroids[c * 3], model.centroids[c * 3 + 1], model.centroids[c * 3 + 2]]);
+    const D = displayColors(model);
+    const rgb = oklabToRgb([D[c * 3], D[c * 3 + 1], D[c * 3 + 2]]);
     let name = nameColor(rgb);
     used[name] = (used[name] || 0) + 1;
     if (used[name] > 1) name += ' ' + used[name];

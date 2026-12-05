@@ -10,7 +10,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
-import { boxAverage } from '@/engine/picture';
+import { boxAverage, type CropRect } from '@/engine/picture';
 
 import { guarded, isImageType, PictureError } from './errors';
 import { decodePngToRgba } from './png';
@@ -23,7 +23,6 @@ import {
   newPictureId,
   nextMacrotask,
   parseImageDataUrl,
-  SAMPLE_FACTOR,
 } from './shared';
 import type { MediaApi, PickedPicture, PickSource } from './types';
 
@@ -139,14 +138,41 @@ async function importPictureDataUrl(dataUrl: string): Promise<PickedPicture> {
   });
 }
 
-/** Resizes to exactly W*4 x H*4, exports a PNG, decodes it in JS, then averages 4 x 4 blocks. */
-async function readSamples(uri: string, W: number, H: number): Promise<Float32Array> {
-  const width = W * SAMPLE_FACTOR;
-  const height = H * SAMPLE_FACTOR;
-  const context = ImageManipulator.manipulate(fileFor(uri).uri);
+/** The picture's stored size, read by rendering it once (only needed to crop). */
+async function storedSize(uri: string): Promise<{ width: number; height: number }> {
+  const context = ImageManipulator.manipulate(uri);
+  let image: Awaited<ReturnType<typeof context.renderAsync>> | null = null;
+  try {
+    image = await context.renderAsync();
+    return { width: image.width, height: image.height };
+  } finally {
+    release(image, context);
+  }
+}
+
+/**
+ * Crops (when asked), resizes to exactly (W * factor) x (H * factor), exports a PNG,
+ * decodes it in JS, then averages factor x factor blocks.
+ */
+async function readSamples(uri: string, W: number, H: number, crop: CropRect | null, factor: number): Promise<Float32Array> {
+  const width = W * factor;
+  const height = H * factor;
+  const source = fileFor(uri).uri;
+  const size = crop ? await storedSize(source) : null;
+  const context = ImageManipulator.manipulate(source);
   let image: Awaited<ReturnType<typeof context.renderAsync>> | null = null;
   let base64: string | undefined;
   try {
+    if (crop && size) {
+      const originX = Math.min(size.width - 1, Math.max(0, Math.round(crop.x * size.width)));
+      const originY = Math.min(size.height - 1, Math.max(0, Math.round(crop.y * size.height)));
+      context.crop({
+        originX,
+        originY,
+        width: Math.max(1, Math.min(size.width - originX, Math.round(crop.w * size.width))),
+        height: Math.max(1, Math.min(size.height - originY, Math.round(crop.h * size.height))),
+      });
+    }
     image = await context.resize({ width, height }).renderAsync();
     const saved = await image.saveAsync({ format: SaveFormat.PNG, base64: true });
     base64 = saved.base64;
@@ -158,12 +184,12 @@ async function readSamples(uri: string, W: number, H: number): Promise<Float32Ar
   await nextMacrotask();
   const png = decodePngToRgba(base64ToBytes(base64));
   if (png.width !== width || png.height !== height) throw new PictureError('unreadable');
-  return boxAverage(png.data, width, height, SAMPLE_FACTOR);
+  return boxAverage(png.data, width, height, factor);
 }
 
 const sampler = createSampler(readSamples);
 const samplePicture = sampler.samplePicture;
-const buildPicture = createBuilder(samplePicture);
+const buildPicture = createBuilder(samplePicture, sampler.sampleSource);
 
 async function thumbnailSource(uri: string): Promise<string> {
   return guarded(async () => fileFor(uri).uri);
@@ -171,6 +197,7 @@ async function thumbnailSource(uri: string): Promise<string> {
 
 async function deletePicture(uri: string): Promise<void> {
   sampler.forget(uri);
+  buildPicture.forget(uri);
   try {
     const file = fileFor(uri);
     if (file.exists) file.delete();
@@ -182,6 +209,7 @@ async function deletePicture(uri: string): Promise<void> {
 /** For tests. */
 export function resetMediaForTests(): void {
   sampler.clear();
+  buildPicture.clear();
 }
 
 export { buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, thumbnailSource };

@@ -115,6 +115,18 @@ try {
     const rows12 = await media.buildPicture({ ...params, rows: 12 });
     out.readsNewRows = reads;
     out.rows12 = { H: rows12.H, autoH: rows12.autoH, cells: rows12.grid.length };
+
+    // v2: one source read per picture and crop; warps and k only re-vote.
+    reads = 0;
+    const v2 = await media.buildPicture({ ...params, k: 4, algo: 2 });
+    const v2w = await media.buildPicture({ ...params, k: 4, algo: 2, warps: 40 });
+    const v2k = await media.buildPicture({ ...params, k: 3, algo: 2, warps: 40 });
+    out.v2 = { H: v2.H, colors: v2.palette.map((c) => c.name), level: v2.analysis?.level, score: v2.analysis?.score, rec: v2.analysis?.recommendedWarps, reasons: v2.analysis?.reasons.map((r) => r.code), H40: v2w.H, k3: v2k.palette.length, reads, v1Analysis: pic.analysis };
+    // A crop: the left half, top 60 %. Rows follow the crop's shape.
+    reads = 0;
+    const cropped = await media.buildPicture({ ...params, k: 4, algo: 2, crop: { x: 0, y: 0, w: 0.5, h: 0.6 } });
+    const croppedV1 = await media.buildPicture({ ...params, crop: { x: 0, y: 0, w: 0.5, h: 0.6 } });
+    out.crop = { H: cropped.H, autoH: cropped.autoH, v1H: croppedV1.H, reads };
     CanvasRenderingContext2D.prototype.getImageData = getImageData;
 
     // The same pixels as the reference's processPic, drawn by hand here.
@@ -185,6 +197,10 @@ try {
   check('stem is green', stem[1] > stem[0] && stem[1] > stem[2], JSON.stringify(stem.map(Math.round)));
   check('changing k and tidy does not read the picture again', r.readsSameSize === 0 && r.k3 === 3, `reads: ${r.readsSameSize}`);
   check('changing rows reads once', r.readsNewRows === 1 && r.rows12.H === 12 && r.rows12.autoH === 30 && r.rows12.cells === 288);
+  check('v2: the flower weaves well at 24 warps', r.v2.level === 'good' && r.v2.rec === 24 && r.v2.reasons.length === 0, JSON.stringify(r.v2));
+  check('v2: one source read; warps and k do not read again', r.v2.reads === 1 && r.v2.H === 30 && r.v2.H40 === 50 && r.v2.k3 === 3, JSON.stringify(r.v2));
+  check('v1 builds carry no analysis', r.v2.v1Analysis === null);
+  check('a crop sets the shape (24 warps over 120 x 180 px: 36 rows), for v1 and v2', r.crop.H === 36 && r.crop.autoH === 36 && r.crop.v1H === 36 && r.crop.reads === 2, JSON.stringify(r.crop));
   check('samples match the reference algorithm exactly', r.sampleLength === 2160 && r.maxDiffFromReference === 0, `max diff ${r.maxDiffFromReference}`);
   check('thumbnail is a stable object URL of the stored picture', r.thumb === 'blob:' && r.thumbStable && r.thumbSize[0] === 240 && r.thumbSize[1] === 300);
   check('large pictures are shrunk to 1024', r.big.width === 1024 && r.big.height === 512, JSON.stringify(r.big));

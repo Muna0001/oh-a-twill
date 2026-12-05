@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+import { cleanCrop, type CropRect } from '@/engine/picture';
 import { DEFAULTS } from '@/engine/types';
 import type { PatternSetup, PicWeave } from '@/engine/types';
 
@@ -25,7 +26,7 @@ import {
   isRecord,
 } from './validate';
 
-export const PROJECTS_VERSION = 3;
+export const PROJECTS_VERSION = 4;
 
 /* ---------- File hooks (injected, so the store has no file-system import) ---------- */
 
@@ -94,6 +95,9 @@ export interface NewPicture {
   row?: number;
   /** Start and finish with twining. Default true (a project already under way should pass false). */
   twining?: boolean;
+  /** Picture matching. Default 2; 1 when `twining` is false (a picture already under way keeps the old grid). */
+  algo?: 1 | 2;
+  crop?: CropRect | null;
 }
 
 export interface PatternPatch {
@@ -114,6 +118,11 @@ export interface PicturePatch {
   k?: number;
   tidy?: boolean;
   weave?: PicWeave;
+  /** Switching to 2 ("Use it") starts again from row 1. */
+  algo?: 1 | 2;
+  /** null = the whole picture. */
+  crop?: CropRect | null;
+  weaveAnyway?: boolean;
 }
 
 export interface ProjectsState extends ProjectsData {
@@ -121,7 +130,10 @@ export interface ProjectsState extends ProjectsData {
   createPicture: (input?: NewPicture) => string;
   /** Changing stitchId resets start to 0 and row to 1; changing start resets row to 1. */
   updatePattern: (id: string, patch: PatternPatch) => void;
-  /** A new imageUri resets rows to 0 (auto) and row to 1, and deletes the old file if unused. */
+  /**
+   * A new imageUri resets rows to 0 (auto), crop to none, weaveAnyway to false and row to 1,
+   * and deletes the old file if unused. A new algo also goes back to row 1.
+   */
   updatePicture: (id: string, patch: PicturePatch) => void;
   rename: (id: string, name: string) => void;
   /** Returns the new id, or null when `id` does not exist. A picture copy shares the image file. */
@@ -183,6 +195,16 @@ function nextPictureName(projects: Record<string, Project>): string {
   let n = 1;
   while (names.has(copy.pictureName(n))) n++;
   return copy.pictureName(n);
+}
+
+function cleanAlgo(v: unknown, fallback: 1 | 2): 1 | 2 {
+  return v === 1 || v === 2 ? v : fallback;
+}
+
+/** A crop from a patch: undefined keeps `fallback`, null or anything unusable clears it. */
+function patchCrop(v: unknown, fallback: CropRect | null): CropRect | null {
+  if (v === undefined) return fallback;
+  return isRecord(v) ? cleanCrop(v as unknown as CropRect) : null;
 }
 
 function cleanUri(v: unknown, fallback: string | null): string | null {
@@ -297,6 +319,9 @@ function sanitizeProject(raw: unknown): Project | null {
       k: clampK(raw.k),
       tidy: cleanBool(raw.tidy, DEFAULTS.tidy),
       weave: cleanWeave(raw.weave),
+      algo: cleanAlgo(raw.algo, 1),
+      crop: cleanCrop(isRecord(raw.crop) ? (raw.crop as unknown as CropRect) : null),
+      weaveAnyway: cleanBool(raw.weaveAnyway, false),
     };
   }
   return null;
@@ -335,6 +360,8 @@ export function sanitizeProjects(raw: unknown): ProjectsData {
  * and stays. Picture projects, `updatedAt` and the order are not touched.
  * v2 → v3: twining. Every existing project is already being woven, so it gets twining off,
  * in the `weave` phase.
+ * v3 → v4: picture matching v2. Existing picture projects keep the old matching (`algo: 1`),
+ * so their grid does not change mid-weave, with no crop.
  */
 export function migrateProjects(persisted: unknown, version: number): ProjectsData {
   const state: Record<string, unknown> = isRecord(persisted) ? { ...persisted } : {};
@@ -359,6 +386,13 @@ export function migrateProjects(persisted: unknown, version: number): ProjectsDa
     const projects: Record<string, unknown> = { ...state.projects };
     for (const [id, p] of Object.entries(projects)) {
       if (isRecord(p)) projects[id] = { ...p, twining: { ...TWINING_OFF } };
+    }
+    state.projects = projects;
+  }
+  if (version < 4 && isRecord(state.projects)) {
+    const projects: Record<string, unknown> = { ...state.projects };
+    for (const [id, p] of Object.entries(projects)) {
+      if (isRecord(p) && p.kind === 'picture') projects[id] = { ...p, algo: 1, crop: null, weaveAnyway: false };
     }
     state.projects = projects;
   }
@@ -428,6 +462,9 @@ export const useProjects = create<ProjectsState>()(
             k: clampK(input.k),
             tidy: cleanBool(input.tidy, DEFAULTS.tidy),
             weave: cleanWeave(input.weave),
+            algo: cleanAlgo(input.algo, input.twining === false ? 1 : 2),
+            crop: patchCrop(input.crop, null),
+            weaveAnyway: false,
           };
           set((s) => commit(s, project, now));
           return id;
@@ -460,6 +497,8 @@ export const useProjects = create<ProjectsState>()(
             if (p.kind !== 'picture') return null;
             const imageUri = cleanUri(patch.imageUri, p.imageUri);
             const imageChanged = imageUri !== p.imageUri;
+            const algo = cleanAlgo(patch.algo, p.algo);
+            const restart = imageChanged || algo !== p.algo;
             return {
               ...p,
               imageUri,
@@ -472,8 +511,12 @@ export const useProjects = create<ProjectsState>()(
               k: clampK(patch.k, p.k),
               tidy: cleanBool(patch.tidy, p.tidy),
               weave: cleanWeave(patch.weave, p.weave),
-              row: imageChanged ? 1 : p.row,
-              twining: imageChanged ? resetTwining(p) : p.twining,
+              algo,
+              // A new picture starts uncropped, unless this patch says otherwise.
+              crop: patchCrop(patch.crop, imageChanged ? null : p.crop),
+              weaveAnyway: cleanBool(patch.weaveAnyway, imageChanged ? false : p.weaveAnyway),
+              row: restart ? 1 : p.row,
+              twining: restart ? resetTwining(p) : p.twining,
             };
           });
           const old = before.imageUri;
@@ -494,6 +537,7 @@ export const useProjects = create<ProjectsState>()(
           const dupe: Project = {
             ...source,
             ...(source.kind === 'pattern' ? { setup: { ...source.setup }, colors: [...source.colors] as [string, string] } : {}),
+            ...(source.kind === 'picture' ? { crop: source.crop ? { ...source.crop } : null } : {}),
             twining: { ...source.twining },
             id: newProjectId,
             name: cleanName(copy.copyName(source.name), source.name),

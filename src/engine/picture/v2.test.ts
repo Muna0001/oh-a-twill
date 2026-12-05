@@ -4,6 +4,7 @@ import {
   ANALYSIS,
   autoRows,
   deltaE,
+  displayColors,
   fitPalette,
   gridFromModel,
   oklabToRgb,
@@ -231,6 +232,22 @@ describe('analysis on the test images', () => {
     expect(tans).toHaveLength(1);
     const grid = gridFromModel(motif, W, auto(motif, W), true);
     expect(grid.palette.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test('(b) the colour shown for a yarn is the yarn in the light, not its shadows', () => {
+    const shown = displayColors(motif);
+    const pal = paletteLab(motif);
+    const blue = rgbToOklab(WOVEN.blue);
+    const bi = pal.reduce((best, c, i) => (deltaE(c, blue) < deltaE(pal[best], blue) ? i : best), 0);
+    const shownBlue = Array.from(shown.subarray(bi * 3, bi * 3 + 3));
+    // Lighter than the centroid (which the shaded sides pull down), and nearer the yarn's blue.
+    expect(shownBlue[0]).toBeGreaterThan(pal[bi][0]);
+    expect(deltaE(shownBlue, blue)).toBeLessThan(deltaE(pal[bi], blue));
+    for (let c = 0; c < motif.K; c++) expect(shown[c * 3]).toBeGreaterThanOrEqual(pal[c][0] - 1e-6);
+    // The grid's palette uses the shown colours.
+    const grid = gridFromModel(motif, 40, auto(motif, 40), true);
+    const hexes = grid.palette.map((p) => p.hex);
+    expect(hexes).toContain(oklabToRgb(shownBlue).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').replace(/^/, '#'));
   });
 
   test('(c) a low-contrast picture says so', () => {

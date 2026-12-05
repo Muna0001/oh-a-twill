@@ -92,6 +92,7 @@ export interface MockImageRef {
 
 export interface MockContext {
   resize: jest.Mock;
+  crop: jest.Mock;
   renderAsync: jest.Mock;
   release: jest.Mock;
 }
@@ -108,7 +109,12 @@ export const imageManipulatorMock = {
   ImageManipulator: {
     manipulate: jest.fn((uri: string, options?: { maxWidth?: number; maxHeight?: number }) => {
       let size: { width?: number | null; height?: number | null } | null = null;
+      let rect: { originX: number; originY: number; width: number; height: number } | null = null;
       const context: MockContext = {
+        crop: jest.fn((r: { originX: number; originY: number; width: number; height: number }) => {
+          rect = r;
+          return context;
+        }),
         resize: jest.fn((s: { width?: number | null; height?: number | null }) => {
           size = s;
           return context;
@@ -124,6 +130,7 @@ export const imageManipulatorMock = {
             options?.maxHeight ? options.maxHeight / image.height : 1,
           );
           if (bound < 1) image = resizeNearest(image, Math.round(image.width * bound), Math.round(image.height * bound));
+          if (rect) image = cropRgba(image, rect);
           if (size?.width && size.height) image = resizeNearest(image, size.width, size.height);
           const rendered = image;
           const ref: MockImageRef = {
@@ -147,6 +154,14 @@ export const imageManipulatorMock = {
     }),
   },
 };
+
+function cropRgba(src: RgbaImage, r: { originX: number; originY: number; width: number; height: number }): RgbaImage {
+  const data = new Uint8Array(r.width * r.height * 4);
+  for (let y = 0; y < r.height; y++) {
+    data.set(src.data.subarray(((r.originY + y) * src.width + r.originX) * 4, ((r.originY + y) * src.width + r.originX + r.width) * 4), y * r.width * 4);
+  }
+  return { width: r.width, height: r.height, data };
+}
 
 /* ---------- Image picker ---------- */
 
