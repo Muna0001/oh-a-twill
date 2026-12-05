@@ -5,7 +5,9 @@
 import type { AppUpdate } from './appUpdate';
 
 /**
- * Registers the service worker (production web builds only) and reports, once per new
- * version, that the app was updated. Call it once, near the root.
+ * Registers the service worker (production web builds only), checks for new versions at
+ * launch and when the app comes back to the foreground, switches to a waiting version at
+ * launch, offers "Reload" when one arrives mid-session, and reports once that the app was
+ * updated. Call it once, near the root.
  */
 export declare function useAppUpdate(): AppUpdate;
