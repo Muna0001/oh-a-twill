@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
+  parseReloads,
   reloadAllowed,
   SW_RELOAD_KEY,
   SW_VERSION_KEY,
@@ -27,6 +28,9 @@ import {
 
 /** The export's base path ('' at the root, '/oh-a-twill' on GitHub Pages), inlined by Expo. */
 const BASE_URL = (process.env.EXPO_BASE_URL ?? '').replace(/\/+$/, '');
+
+/** How long to wait for a waiting worker to take over before reloading to ask again. */
+const SKIP_WAITING_TIMEOUT_MS = 3000;
 
 function readKey(storage: 'localStorage' | 'sessionStorage', key: string): string | null {
   try {
@@ -59,6 +63,16 @@ function askVersion(container: ServiceWorkerContainer): Promise<string | null> {
   });
 }
 
+/** Reload the page to run the new version; false when the loop guard says no. */
+function reloadOnce(): boolean {
+  const now = Date.now();
+  const recent = parseReloads(readKey('sessionStorage', SW_RELOAD_KEY));
+  if (!reloadAllowed(recent, now)) return false;
+  writeKey('sessionStorage', SW_RELOAD_KEY, JSON.stringify([...recent, now]));
+  globalThis.location?.reload();
+  return true;
+}
+
 export function useAppUpdate(): AppUpdate {
   const [updated, setUpdated] = useState(false);
   const [ready, setReady] = useState(false);
@@ -74,6 +88,13 @@ export function useAppUpdate(): AppUpdate {
     if (!worker) return false;
     switching.current = true;
     worker.postMessage({ type: 'skip-waiting' });
+    // Chromium occasionally never delivers that message to a waiting worker (seen in about
+    // one run in ten of e2e/pwa.mjs); a fresh page load does get it through. So if nothing
+    // happened after a moment, reload: the launch path then asks again.
+    const before = navigator.serviceWorker?.controller ?? null;
+    setTimeout(() => {
+      if ((navigator.serviceWorker?.controller ?? null) === before) reloadOnce();
+    }, SKIP_WAITING_TIMEOUT_MS);
     return true;
   }, []);
 
@@ -97,16 +118,6 @@ export function useAppUpdate(): AppUpdate {
     };
 
     let hadController = !!container.controller;
-
-    /** Reload once to run the new version; false when the loop guard says no. */
-    const reloadOnce = () => {
-      const now = Date.now();
-      const last = Number(readKey('sessionStorage', SW_RELOAD_KEY)) || null;
-      if (!reloadAllowed(last, now)) return false;
-      writeKey('sessionStorage', SW_RELOAD_KEY, String(now));
-      globalThis.location?.reload();
-      return true;
-    };
 
     const onControllerChange = () => {
       const firstInstall = !hadController;

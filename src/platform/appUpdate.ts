@@ -17,20 +17,36 @@ export function updateNoticeDue(stored: string | null, current: string | null): 
 /** Check for a new version at most this often when the app comes back to the foreground. */
 export const UPDATE_CHECK_MS = 60_000;
 
-/** sessionStorage key: when the page last reloaded itself to switch versions (loop guard). */
+/** sessionStorage key: when the page recently reloaded itself to switch versions (loop guard). */
 export const SW_RELOAD_KEY = 'oh-a-twill:sw-reload';
 
-/** A self-reload within this long of the previous one is skipped, so a fault cannot loop. */
+/** Self-reloads counted by the loop guard are those within this long. */
 export const RELOAD_GUARD_MS = 10_000;
+
+/**
+ * At most this many self-reloads within `RELOAD_GUARD_MS`: one retry when a switch did not
+ * happen, plus the reload into the new version.
+ */
+export const MAX_GUARDED_RELOADS = 2;
 
 /** True when an update check is due: never checked, or the last one is older than `UPDATE_CHECK_MS`. */
 export function updateCheckDue(last: number | null, now: number): boolean {
   return last == null || now - last >= UPDATE_CHECK_MS;
 }
 
-/** True when the page may reload itself to switch versions (no self-reload just before). */
-export function reloadAllowed(lastReload: number | null, now: number): boolean {
-  return lastReload == null || !(now - lastReload >= 0 && now - lastReload < RELOAD_GUARD_MS);
+/** The self-reload times stored under `SW_RELOAD_KEY` (bad or missing data → none). */
+export function parseReloads(raw: string | null): number[] {
+  try {
+    const list: unknown = JSON.parse(raw ?? '[]');
+    return Array.isArray(list) ? list.filter((t): t is number => typeof t === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** True when the page may reload itself again (fewer than `MAX_GUARDED_RELOADS` just before). */
+export function reloadAllowed(recent: readonly number[], now: number): boolean {
+  return recent.filter((t) => now - t >= 0 && now - t < RELOAD_GUARD_MS).length < MAX_GUARDED_RELOADS;
 }
 
 export type AppUpdate = {

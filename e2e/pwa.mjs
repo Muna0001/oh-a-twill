@@ -264,6 +264,15 @@ async function main() {
           }),
       );
     const ourCaches = async (p) => (await p.evaluate(() => caches.keys())).filter((k) => k.startsWith('oh-a-twill-'));
+    // Reloads after a switch: `expected`, or one more when the browser did not deliver the first
+    // skip-waiting request and the page reloaded to ask again (see pwa.web.ts). Then no more.
+    const assertSettled = async (p, loads, expected) => {
+      await p.waitForTimeout(4000);
+      const n = loads.n;
+      assert.ok(n === expected || n === expected + 1, `expected ${expected} reload(s), got ${n}`);
+      await p.waitForTimeout(4000);
+      assert.equal(loads.n, n, 'no reload loop');
+    };
     const countLoads = (p) => {
       const c = { n: 0 };
       p.on('load', () => (c.n += 1));
@@ -296,16 +305,15 @@ async function main() {
       assert.equal(await controllerVersion(page), v1, 'still the old version until Reload');
       await Promise.all([page.waitForEvent('load'), visible(page, 'update-reload').click()]);
       await ready(page);
-      await visible(page, 'update-notice').waitFor({ timeout: 10000 });
+      await visible(page, 'update-notice').waitFor({ timeout: 15000 });
       assert.equal(await controllerVersion(page), v2);
       assert.deepEqual(await ourCaches(page), [`oh-a-twill-${v2}`], 'old cache deleted');
       // The place survived the reload: same project, same row.
       assert.equal(new URL(page.url()).pathname, projectPath);
       assert.match(await visible(page, 'guide-row').innerText(), /\b2\b/);
-      await page.waitForTimeout(3000);
-      assert.equal(loads.n, 1, 'exactly one reload (no loop)');
       await visible(page, 'update-notice').click();
       await visible(page, 'update-notice').waitFor({ state: 'detached' });
+      await assertSettled(page, loads, 1);
       await page.reload();
       await ready(page);
       await page.waitForTimeout(1000);
@@ -339,8 +347,7 @@ async function main() {
       assert.deepEqual(await ourCaches(page), [`oh-a-twill-${v3}`]);
       assert.equal(new URL(page.url()).pathname, projectPath);
       assert.match(await visible(page, 'guide-row').innerText(), /\b2\b/);
-      await page.waitForTimeout(3000);
-      assert.equal(loads.n, 2, 'the manual reload plus exactly one automatic one');
+      await assertSettled(page, loads, 2);
       assert.equal(await visible(page, 'update-ready').count(), 0, 'no Reload offer after the switch');
     });
 

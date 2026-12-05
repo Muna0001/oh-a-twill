@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react-native';
 
 import { ThemeProvider } from '@/ui';
 
-import { RELOAD_GUARD_MS, reloadAllowed, UPDATE_CHECK_MS, updateCheckDue, updateNoticeDue } from './appUpdate';
+import { parseReloads, RELOAD_GUARD_MS, reloadAllowed, UPDATE_CHECK_MS, updateCheckDue, updateNoticeDue } from './appUpdate';
 import { useAppUpdate as nativeUseAppUpdate } from './pwa.native';
 import { UpdateNotice } from './UpdateNotice';
 
@@ -28,13 +28,24 @@ describe('updateCheckDue', () => {
 });
 
 describe('reloadAllowed', () => {
-  it('allows the first self-reload and blocks a quick second one (no loop)', () => {
-    expect(reloadAllowed(null, 5000)).toBe(true);
-    expect(reloadAllowed(5000, 5000 + RELOAD_GUARD_MS - 1)).toBe(false);
-    expect(reloadAllowed(5000, 5000 + RELOAD_GUARD_MS)).toBe(true);
+  it('allows a retry and the switch, then blocks a third quick reload (no loop)', () => {
+    expect(reloadAllowed([], 5000)).toBe(true);
+    expect(reloadAllowed([5000], 6000)).toBe(true);
+    expect(reloadAllowed([5000, 6000], 7000)).toBe(false);
+    expect(reloadAllowed([5000, 6000], 6000 + RELOAD_GUARD_MS)).toBe(true);
   });
-  it('ignores a stored time from the future (clock change)', () => {
-    expect(reloadAllowed(9000, 5000)).toBe(true);
+  it('ignores times from the future (clock change)', () => {
+    expect(reloadAllowed([9000, 9500], 5000)).toBe(true);
+  });
+});
+
+describe('parseReloads', () => {
+  it('reads stored times and survives bad data', () => {
+    expect(parseReloads('[1,2]')).toEqual([1, 2]);
+    expect(parseReloads(null)).toEqual([]);
+    expect(parseReloads('nope')).toEqual([]);
+    expect(parseReloads('{"a":1}')).toEqual([]);
+    expect(parseReloads('[1,"x"]')).toEqual([1]);
   });
 });
 
