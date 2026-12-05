@@ -376,7 +376,7 @@ describe('rows', () => {
   });
 
   it('nextRow and prevRow step, never below 1, never above maxRow', () => {
-    const id = P().createPicture();
+    const id = P().createPicture({ twining: false });
     P().prevRow(id);
     expect(P().projects[id].row).toBe(1);
     P().nextRow(id);
@@ -403,8 +403,8 @@ describe('rows', () => {
   });
 
   it('a row action that changes nothing leaves the state alone', () => {
-    const a = P().createPicture();
-    const b = P().createPicture();
+    const a = P().createPicture({ twining: false });
+    const b = P().createPicture({ twining: false });
     const before = P().projects;
     P().prevRow(a);
     P().setRow(a, 1);
@@ -564,7 +564,8 @@ describe('persistence', () => {
     expect(pattern('onlyA').colors).toEqual(['#c0392b', '#E4DCC8']);
     expect(pattern('onlyB').colors).toEqual(['#2E4C8F', '#ffffff']);
     expect(pattern('swapped').colors).toEqual(['#E4DCC8', '#2E4C8F']);
-    expect(picture('pic')).toEqual(pic);
+    // v2 → v3 adds twining, off, to every existing project; nothing else changes.
+    expect(picture('pic')).toEqual({ ...pic, twining: { enabled: false, phase: 'weave', row: 1 } });
     expect(P().order).toEqual(stored.order);
     expect(P().lastOpenedId).toBe('oldDefault');
     for (const [id, p] of Object.entries(stored.projects)) expect(P().projects[id].updatedAt).toBe(p.updatedAt);
@@ -612,7 +613,7 @@ describe('persistence', () => {
     (AsyncStorage.getItem as jest.Mock).mockImplementation(boom);
     try {
       await rehydrateStores();
-      const id = P().createPattern({ stitchId: 'plain', name: 'Plain weave' });
+      const id = P().createPattern({ stitchId: 'plain', name: 'Plain weave', twining: false });
       P().nextRow(id);
       P().updatePattern(id, { warps: 28 });
       await flush();

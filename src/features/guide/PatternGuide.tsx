@@ -6,7 +6,7 @@ import { getStitch } from '@/catalog';
 import { period, rowInfo, stats, type Stitch } from '@/engine';
 import { confirmAsync, scrollIntoView, tapHaptic, useHapticTrigger, useKeepAwake, useRowKeys } from '@/platform';
 import { useHydrated, useProject, useProjects, useSettings, type PatternProject } from '@/store';
-import { BottomBar, Button, Collapsible, ColorField, EmptyState, Header, Icon, Panel, Screen, Text, useTheme } from '@/ui';
+import { BottomBar, Button, Chip, Collapsible, ColorField, EmptyState, Header, Icon, Panel, Screen, Text, useTheme } from '@/ui';
 import {
   DirectionPill,
   Drawdown,
@@ -14,6 +14,7 @@ import {
   MathPanel,
   RepeatChips,
   StripScroller,
+  TwiningCard,
   WarpNumbers,
   WarpStrip,
   WeftTag,
@@ -81,6 +82,8 @@ function Guide({ project, stitch }: { project: PatternProject; stitch: Stitch })
   const nextRow = useProjects((s) => s.nextRow);
   const prevRow = useProjects((s) => s.prevRow);
   const setRow = useProjects((s) => s.setRow);
+  const finish = useProjects((s) => s.finish);
+  const resume = useProjects((s) => s.resume);
   const updatePattern = useProjects((s) => s.updatePattern);
   const { width } = useWindowDimensions();
   const focused = useIsFocused();
@@ -89,6 +92,17 @@ function Guide({ project, stitch }: { project: PatternProject; stitch: Stitch })
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const info = useMemo(() => rowInfo(stitch, setup, warps, row), [stitch, setup, warps, row]);
+  const { phase, enabled: twiningOn, row: twiningRow } = project.twining;
+  const twining = phase === 'start' || phase === 'end';
+  const done = phase === 'done';
+  // Back has somewhere to go everywhere except the very first row (the start twining's first, or row 1 without twining).
+  const canPrev = phase === 'start' ? twiningRow === 2 : phase === 'weave' ? row > 1 || twiningOn : true;
+  // Twining row 1 starts at the start edge (where pattern row 1 starts); the finish starts where the last woven row ended.
+  const startLtr = useMemo(() => {
+    if (phase === 'end' && row > 1) return !rowInfo(stitch, setup, warps, row - 1).ltr;
+    return rowInfo(stitch, setup, warps, 1).ltr;
+  }, [phase, stitch, setup, warps, row]);
+  const barLabel = twining ? copy.twining(twiningRow) : copy.row(row);
   const mathStats = useMemo(() => stats(stitch, setup, warps), [stitch, setup, warps]);
   const labels = useMemo(() => repeatLabels(stitch, setup, row), [stitch, setup, row]);
   const warpColors = useMemo(() => warpColorsFor(stitch, warps, colors), [stitch, warps, colors]);
@@ -118,10 +132,29 @@ function Guide({ project, stitch }: { project: PatternProject; stitch: Stitch })
   }, [haptics, goNext]);
 
   const goPrev = useCallback(() => {
-    if (row <= 1) return;
+    if (!canPrev) return;
     prevRow(id);
     scrollIntoView(cardRef.current, scrollRef.current);
-  }, [prevRow, id, row]);
+  }, [prevRow, id, canPrev]);
+
+  const finishWeaving = useCallback(async () => {
+    if (twiningOn) {
+      const ok = await confirmAsync({
+        title: copy.finishTitle,
+        message: copy.finishMessage,
+        confirmLabel: copy.finishWeaving,
+        cancelLabel: copy.cancel,
+      });
+      if (!ok) return;
+    }
+    finish(id);
+    scrollIntoView(cardRef.current, scrollRef.current);
+  }, [twiningOn, finish, id]);
+
+  const keepWeaving = useCallback(() => {
+    resume(id);
+    scrollIntoView(cardRef.current, scrollRef.current);
+  }, [resume, id]);
 
   const restart = useCallback(async () => {
     if (row > CONFIRM_RESTART_ABOVE) {
@@ -141,7 +174,7 @@ function Guide({ project, stitch }: { project: PatternProject; stitch: Stitch })
   useKeepAwake(keepAwake);
   useRowKeys(goPrev, goNext, focused);
   // iOS Safari plays its haptic from the person's own tap on Row done (Android and phones use tapHaptic).
-  useHapticTrigger(rowDoneRef, haptics);
+  useHapticTrigger(rowDoneRef, haptics && !done);
 
   const header = (
     <Header
@@ -165,52 +198,88 @@ function Guide({ project, stitch }: { project: PatternProject; stitch: Stitch })
   const footer = (
     <BottomBar
       testID="guide-bar"
-      left={<Button size="lg" icon="chevron-left" label={copy.back} accessibilityLabel={copy.previousRow} disabled={row <= 1} onPress={goPrev} testID="guide-prev" />}
-      center={copy.row(row)}
-      right={<Button size="lg" variant="primary" label={copy.rowDone} trailingIcon="chevron-right" onPress={pressNext} ref={rowDoneRef} testID="guide-next" />}
+      left={<Button size="lg" icon="chevron-left" label={copy.back} accessibilityLabel={copy.previousRow} disabled={!canPrev} onPress={goPrev} testID="guide-prev" />}
+      center={
+        done ? (
+          <View accessibilityLiveRegion="polite">
+            <Chip tone="mint" icon="check" label={copy.finished} testID="guide-finished" />
+          </View>
+        ) : twining ? (
+          // An element, not a string, so the label may take two lines instead of wrapping the bar.
+          <Text weight="semibold" tabular align="center" numberOfLines={2} accessibilityLiveRegion="polite">
+            {barLabel}
+          </Text>
+        ) : (
+          barLabel
+        )
+      }
+      right={<Button size="lg" variant="primary" label={copy.rowDone} trailingIcon="chevron-right" disabled={done} onPress={pressNext} ref={rowDoneRef} testID="guide-next" />}
     />
   );
 
   return (
     <Screen scroll scrollRef={scrollRef} header={header} footer={footer} testID="pattern-guide">
-      <View ref={cardRef} accessibilityLiveRegion="polite" testID="guide-row-card">
-        <Panel variant="hero" style={{ gap: theme.spacing.lg }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: theme.spacing.sm }}>
-            <Text variant="display" accessibilityRole="header" testID="guide-row">
-              {copy.row(row)}
+      {twining ? (
+        <View ref={cardRef}>
+          <TwiningCard
+            phase={phase}
+            row={twiningRow}
+            warps={warps}
+            startLtr={startLtr}
+            color={colors[0]}
+            warpColors={warpColors}
+            testID="guide-twining"
+          />
+        </View>
+      ) : done ? (
+        <View ref={cardRef} accessibilityLiveRegion="polite">
+          <Panel variant="hero" testID="guide-done" style={{ gap: theme.spacing.xs }}>
+            <Text variant="display" accessibilityRole="header">
+              {copy.finished}
             </Text>
-            <DirectionPill ltr={info.ltr} testID="guide-direction" />
-          </View>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
-            {P > 1 ? (
-              <Text color="muted" testID="guide-repeat-line">
-                {copy.repeatLine(info.repeatRow, P)}
+            <Text color="muted">{copy.finishedSub}</Text>
+            <Button variant="primary" icon="arrow-path" label={copy.keepWeaving} onPress={keepWeaving} style={{ marginTop: theme.spacing.md }} testID="guide-keep-weaving" />
+          </Panel>
+        </View>
+      ) : (
+        <View ref={cardRef} accessibilityLiveRegion="polite" testID="guide-row-card">
+          <Panel variant="hero" style={{ gap: theme.spacing.lg }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+              <Text variant="display" accessibilityRole="header" testID="guide-row">
+                {copy.row(row)}
               </Text>
-            ) : null}
-            <ColorField
-              label={weftName}
-              value={weftColor}
-              onChange={setWeftColor}
-              renderTrigger={(openSheet) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={copy.weftButton(weftName)}
-                  onPress={openSheet}
-                  testID="guide-weft"
-                  style={({ pressed }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: theme.spacing.xs,
-                    minHeight: theme.minTouch,
-                    paddingRight: theme.spacing.xs,
-                    borderRadius: theme.radii.button,
-                    backgroundColor: pressed ? theme.colors.cloud : 'transparent',
-                    cursor: 'pointer',
-                  })}>
-                  <WeftTag color={weftColor} label={weaveCopy.weft(weftName)} style={{ alignSelf: 'center' }} />
-                  <Icon name="chevron-down" size={16} color="muted" />
-                </Pressable>
+              <DirectionPill ltr={info.ltr} testID="guide-direction" />
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+              {P > 1 ? (
+                <Text color="muted" testID="guide-repeat-line">
+                  {copy.repeatLine(info.repeatRow, P)}
+                </Text>
+              ) : null}
+              <ColorField
+                label={weftName}
+                value={weftColor}
+                onChange={setWeftColor}
+                renderTrigger={(openSheet) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={copy.weftButton(weftName)}
+                    onPress={openSheet}
+                    testID="guide-weft"
+                    style={({ pressed }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: theme.spacing.xs,
+                      minHeight: theme.minTouch,
+                      paddingRight: theme.spacing.xs,
+                      borderRadius: theme.radii.button,
+                      backgroundColor: pressed ? theme.colors.cloud : 'transparent',
+                      cursor: 'pointer',
+                    })}>
+                    <WeftTag color={weftColor} label={weaveCopy.weft(weftName)} style={{ alignSelf: 'center' }} />
+                    <Icon name="chevron-down" size={16} color="muted" />
+                  </Pressable>
               )}
             />
           </View>
@@ -234,9 +303,13 @@ function Guide({ project, stitch }: { project: PatternProject; stitch: Stitch })
 
           {info.edgeWarp != null ? <EdgeTip warp={info.edgeWarp} testID="guide-edge-tip" /> : null}
 
-          {row > 1 ? <Button icon="arrow-path" label={copy.backToRow1} onPress={restart} testID="guide-restart" /> : null}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+            {row > 1 ? <Button icon="arrow-path" label={copy.backToRow1} onPress={restart} testID="guide-restart" /> : null}
+            <Button icon="check" label={copy.finishWeaving} onPress={finishWeaving} testID="guide-finish" />
+          </View>
         </Panel>
       </View>
+      )}
 
       <Panel>
         <Text variant="heading">{copy.drawdownTitle}</Text>

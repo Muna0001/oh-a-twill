@@ -29,6 +29,7 @@ function Screens() {
       <Stack.Screen name="project/new" options={{ presentation: 'modal' }} />
       <Stack.Screen name="project/[id]/index" />
       <Stack.Screen name="project/[id]/setup" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="settings" />
       <Stack.Screen name="gallery" />
     </Stack>
   );

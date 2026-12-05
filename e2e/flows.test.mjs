@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 
 import {
+  openAppSettings,
+  settle,
   BASE_URL,
   VIEWPORTS,
   assertNoErrors,
@@ -13,6 +15,8 @@ import {
   openApp,
   press,
   quickStart,
+  throughStartTwining,
+  waitForTwining,
   rowDone,
   rowLabel,
   startHint,
@@ -77,6 +81,55 @@ for (const { name: browserName, browser } of list) {
         await context.close();
       });
 
+      it('twining: start 1 and 2, rows, Finish weaving, finish 1 and 2, Finished, Keep weaving, reload keeps the phase', T, async () => {
+        const { page, errors, context } = await openApp(browser, vp);
+        await quickStart(page, { twining: 'keep' });
+        await waitForTwining(page, 1);
+        assert.match(await visibleTestId(page, 'guide-twining-phase').innerText(), /Start/);
+        assert.match(await visibleTestId(page, 'guide-bar').innerText(), /Twining 1 of 2/);
+        assert.match(await visibleTestId(page, 'guide-twining-steps').innerText(), /Loop the fold around warp 1,/);
+        assert.ok(await visibleTestId(page, 'guide-prev').isDisabled());
+        await rowDone(page, 1);
+        await waitForTwining(page, 2);
+        await visibleTestId(page, 'guide-twining-tip').waitFor();
+        await rowDone(page, 1);
+        await waitForRow(page, 1);
+        await rowDone(page, 3);
+        await waitForRow(page, 4);
+
+        // Finish weaving asks first (window.confirm on the web).
+        const dialogs = [];
+        page.once('dialog', async (d) => {
+          dialogs.push(d.message());
+          await d.accept();
+        });
+        await press(page, 'Finish weaving');
+        await waitForTwining(page, 1);
+        assert.match(dialogs[0], /^Finish with 2 rows of twining\?/);
+        assert.match(await visibleTestId(page, 'guide-twining-phase').innerText(), /Finish/);
+
+        // Reload in the middle of the finish twining: the phase is kept.
+        await page.reload();
+        await visibleTestId(page, 'pattern-guide').waitFor();
+        await waitForTwining(page, 1);
+        await rowDone(page, 1);
+        await waitForTwining(page, 2);
+        assert.match(await visibleTestId(page, 'guide-twining-tip').innerText(), /Leave tails at least 10 cm \(4 in\)/);
+        await rowDone(page, 1);
+        const done = visibleTestId(page, 'guide-done');
+        await done.waitFor();
+        assert.match(await done.innerText(), /Finished/);
+        assert.match(await done.innerText(), /Your weaving is ready to come off the loom\./);
+        assert.ok(await visibleTestId(page, 'guide-next').isDisabled());
+        await page.reload();
+        await visibleTestId(page, 'guide-done').waitFor();
+
+        await press(page, 'Keep weaving');
+        await waitForRow(page, 4);
+        assertNoErrors(errors, 'twining');
+        await context.close();
+      });
+
       it('← and → move rows, but not while typing in the warp field', T, async () => {
         const { page, errors, context } = await openApp(browser, vp);
         const id = await quickStart(page);
@@ -105,11 +158,15 @@ for (const { name: browserName, browser } of list) {
         await waitForRow(page, 2);
         // Row 2 now starts at the far edge of 28 warps.
         assert.equal(await startHint(page), 'Start: over 1 at warp 28');
-        // Back on the guide the keys work again.
+        // Back on the guide the keys work again; back from row 1 goes into the start twining.
         await page.keyboard.press('ArrowLeft');
         await waitForRow(page, 1);
         await page.keyboard.press('ArrowLeft');
-        await waitForRow(page, 1);
+        await waitForTwining(page, 2);
+        await page.keyboard.press('ArrowLeft');
+        await waitForTwining(page, 1);
+        await page.keyboard.press('ArrowLeft');
+        await waitForTwining(page, 1);
         assertNoErrors(errors, 'arrow keys');
         await context.close();
       });
@@ -127,6 +184,7 @@ for (const { name: browserName, browser } of list) {
         await page.getByText('3 repeats of 8, clean edges').locator('visible=true').first().waitFor();
         await press(page, 'Start weaving');
         await visibleTestId(page, 'pattern-guide').waitFor();
+        await throughStartTwining(page);
         assert.equal(await rowLabel(page), 'Row 1');
         assert.match(await visibleTestId(page, 'guide-repeat-line').innerText(), /Row 1 of the 8-row repeat\./);
         const repeat = await visibleTestId(page, 'guide-repeat').innerText();
@@ -140,7 +198,7 @@ for (const { name: browserName, browser } of list) {
         await context.close();
       });
 
-      it('New from picture: the flower, 4 colors, Row done to the end, Finished', T, async () => {
+      it('New from picture: the flower, 4 colors, start twining, Row done to the end, finish twining, Finished', T, async () => {
         const { page, errors, context } = await openApp(browser, vp);
         await newPictureProject(page);
         const palette = page.getByRole('list', { name: 'Yarn colors' }).locator('visible=true').first();
@@ -155,9 +213,23 @@ for (const { name: browserName, browser } of list) {
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press('ArrowRight');
         await field.blur();
-        assert.match(await visibleTestId(page, 'picture-bar').innerText(), /Row 1/);
+        assert.match(await visibleTestId(page, 'picture-bar').innerText(), /Twining 1 of 2/);
 
+        // Start twining, then the picture rows.
+        await waitForTwining(page, 1, { prefix: 'picture' });
+        await visibleTestId(page, 'picture-next').click();
+        await waitForTwining(page, 2, { prefix: 'picture' });
+        await visibleTestId(page, 'picture-next').click();
+        await visibleTestId(page, 'picture-row-card').waitFor();
+        assert.match(await visibleTestId(page, 'picture-bar').innerText(), /Row 1/);
         for (let r = 1; r <= H; r++) await visibleTestId(page, 'picture-next').click();
+        // After the last row: the finish twining, then Finished.
+        await waitForTwining(page, 1, { prefix: 'picture' });
+        assert.match(await visibleTestId(page, 'picture-twining-phase').innerText(), /Finish/);
+        await visibleTestId(page, 'picture-next').click();
+        await waitForTwining(page, 2, { prefix: 'picture' });
+        await visibleTestId(page, 'picture-twining-tip').waitFor();
+        await visibleTestId(page, 'picture-next').click();
         const card = visibleTestId(page, 'picture-row-card');
         await page.waitForFunction(() => {
           const el = [...document.querySelectorAll('[data-testid="picture-row-card"]')].find((e) => e.offsetParent);
@@ -211,8 +283,7 @@ for (const { name: browserName, browser } of list) {
       it('Settings: Dark switches the theme and survives a reload', T, async () => {
         const { page, errors, context } = await openApp(browser, vp, { colorScheme: 'light' });
         const background = () => visibleTestId(page, 'settings-screen').evaluate((el) => getComputedStyle(el).backgroundColor);
-        await tab(page, 'Settings');
-        await visibleTestId(page, 'settings-screen').waitFor();
+        await openAppSettings(page);
         const light = await background();
         await page.getByRole('radio', { name: 'Dark' }).click();
         await page.waitForFunction((before) => {
@@ -271,6 +342,46 @@ for (const { name: browserName, browser } of list) {
         await context.close();
       });
 
+      it('App settings: the gear on Stitches and Projects, Back returns, keyboard reaches it with a ring', T, async () => {
+        const { page, errors, context } = await openApp(browser, vp);
+        assert.equal(await page.getByRole('tab').count(), 2);
+        assert.equal(await page.getByRole('tab', { name: 'Settings' }).count(), 0);
+        const gear = page.getByRole('button', { name: 'App settings', exact: true }).locator('visible=true').first();
+        const box = await gear.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44, 'gear is a 44 pt target');
+        const column = Math.min(vp.width, 720);
+        const right = (vp.width + column) / 2;
+        assert.ok(box.x + box.width <= right && box.x + box.width >= right - 40, 'gear sits at the right of the content column');
+        // Keyboard: Tab reaches the gear, with a visible focus ring.
+        await page.locator('body').click({ position: { x: 1, y: 1 } });
+        let found = false;
+        for (let i = 0; i < 6 && !found; i++) {
+          await page.keyboard.press('Tab');
+          found = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'App settings');
+        }
+        assert.ok(found, 'Tab reaches the gear');
+        const ring = await page.evaluate(() => {
+          const s = getComputedStyle(document.activeElement);
+          return (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none';
+        });
+        assert.ok(ring, 'focus ring on the gear');
+        await page.keyboard.press('Enter');
+        await visibleTestId(page, 'settings-screen').waitFor();
+        await page.waitForURL('**/settings');
+        assert.match(await visibleTestId(page, 'settings-screen').innerText(), /App settings/);
+        await press(page, 'Back');
+        await visibleTestId(page, 'stitch-grid').waitFor();
+        // From Projects too.
+        await tab(page, 'Projects');
+        await page.waitForURL('**/projects');
+        await settle(page);
+        await openAppSettings(page);
+        await press(page, 'Back');
+        await page.waitForURL('**/projects');
+        assertNoErrors(errors, 'app settings');
+        await context.close();
+      });
+
       it('no horizontal overflow and no errors on any screen', T, async () => {
         const { page, errors, context } = await openApp(browser, vp);
         const check = async (where) => assertNoHorizontalOverflow(page, `${where} at ${vp.width}px`);
@@ -293,13 +404,15 @@ for (const { name: browserName, browser } of list) {
         await check('picture guide, empty');
         const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, 'Choose a picture')]);
         await chooser.setFiles(new URL('../assets/samples/flower.png', import.meta.url).pathname);
-        await visibleTestId(page, 'picture-row-card').waitFor({ timeout: 20000 });
+        await visibleTestId(page, 'picture-twining').waitFor({ timeout: 20000 });
+        await check('picture guide, twining');
+        await rowDone(page, 2, { testId: 'picture-next' });
+        await visibleTestId(page, 'picture-row-card').waitFor();
         await check('picture guide');
         await page.goto(BASE_URL + '/projects');
         await page.getByText('Picture 1').first().waitFor();
         await check('projects');
-        await tab(page, 'Settings');
-        await visibleTestId(page, 'settings-screen').waitFor();
+        await openAppSettings(page);
         await check('settings');
         await page.goto(BASE_URL + '/project/nope');
         await visibleTestId(page, 'project-missing').waitFor();

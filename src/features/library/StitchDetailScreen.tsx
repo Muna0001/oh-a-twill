@@ -182,6 +182,10 @@ function StitchDetail({ stitch }: { stitch: Stitch }) {
           ))}
         </View>
       </Section>
+
+      <Text variant="hint" align="center" testID="detail-twining-note">
+        {copy.twiningNote}
+      </Text>
     </Screen>
   );
 }

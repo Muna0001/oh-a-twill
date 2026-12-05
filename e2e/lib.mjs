@@ -139,12 +139,36 @@ export async function startServer(dir, port) {
 
 export const FLOWER = join(ROOT, 'assets/samples/flower.png');
 
-/** Library → Quick start → the pattern guide on row 1. Returns the project id. */
-export async function quickStart(page) {
+/**
+ * Library → Quick start → the pattern guide. New projects start with two rows of twining; by
+ * default this weaves through them (Row done twice) to pattern row 1. Returns the project id.
+ */
+export async function quickStart(page, { twining = 'skip' } = {}) {
   await visibleTestId(page, 'quick-start-card').getByRole('button', { name: 'Start weaving' }).click();
   await visibleTestId(page, 'pattern-guide').waitFor();
   await page.waitForFunction(() => /\/project\/[^/]+$/.test(location.pathname));
+  if (twining === 'skip') await throughStartTwining(page);
   return new URL(page.url()).pathname.split('/').pop();
+}
+
+/** The text of the visible twining card title ("Twining 1 of 2"), waiting for it. */
+export async function waitForTwining(page, n, { prefix = 'guide' } = {}) {
+  await page.waitForFunction(
+    ({ id, label }) => {
+      const el = [...document.querySelectorAll(`[data-testid="${id}"]`)].find((e) => e.offsetParent);
+      return el && el.textContent.trim() === label;
+    },
+    { id: `${prefix}-twining-title`, label: `Twining ${n} of 2` },
+  );
+}
+
+/** From start twining row 1: Row done twice, to pattern row 1. */
+export async function throughStartTwining(page) {
+  await waitForTwining(page, 1);
+  await visibleTestId(page, 'guide-next').click();
+  await waitForTwining(page, 2);
+  await visibleTestId(page, 'guide-next').click();
+  await waitForRow(page, 1);
 }
 
 /** Clicks Row done `n` times, waiting for the row label to move each time. */
@@ -168,13 +192,20 @@ export async function newPictureProject(page, file = FLOWER) {
   await visibleTestId(page, 'picture-add').waitFor();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, 'Choose a picture')]);
   await chooser.setFiles(file);
-  await visibleTestId(page, 'picture-row-card').waitFor({ timeout: 20000 });
+  // A new picture project starts with the twining card, then the row card.
+  await page.locator('[data-testid="picture-twining"]:visible, [data-testid="picture-row-card"]:visible').first().waitFor({ timeout: 20000 });
 }
 
 /** Lets layout, fonts and smooth scrolling settle before a screenshot. */
 export async function settle(page, ms = 350) {
   await page.evaluate(() => document.fonts?.ready);
   await page.waitForTimeout(ms);
+}
+
+/** The gear at the top right of Stitches or Projects → App settings. */
+export async function openAppSettings(page) {
+  await page.getByRole('button', { name: 'App settings', exact: true }).locator('visible=true').first().click();
+  await page.locator('[data-testid="settings-screen"]:visible').first().waitFor();
 }
 
 export async function tab(page, name) {

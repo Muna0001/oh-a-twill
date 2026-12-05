@@ -5,7 +5,7 @@ import Svg, { Path, Rect } from 'react-native-svg';
 import { Text, useTheme } from '@/ui';
 
 import { useAvailableWidth } from './GridView';
-import { mergeRuns, warpNumberLabels, type ColorRun } from './helpers';
+import { mergeRuns, shadeOf, warpNumberLabels, type ColorRun } from './helpers';
 
 /** Height of a full-size strip (3.25rem in the reference). */
 const STRIP_HEIGHT = 52;
@@ -167,6 +167,82 @@ export function WarpStrip({ states, warpColors, weftColor, cellMin = 10, cell: f
   const weft = useMemo<ColorRun[]>(() => [{ x: 0, n: states.length, color: weftColor }], [states.length, weftColor]);
   const warpColorAt = useCallback((i: number) => warpColors[i % warpColors.length], [warpColors]);
   const svg = <StripSvg testID={testID} cell={cell} height={height} over={states} warpColorAt={warpColorAt} shadeColor={SHADE} weft={weft} framed />;
+  return onLayout ? (
+    <View onLayout={onLayout} style={{ alignSelf: 'stretch', overflow: 'hidden' }}>
+      {svg}
+    </View>
+  ) : (
+    svg
+  );
+}
+
+export type TwiningStripProps = {
+  /** Number of warps. */
+  count: number;
+  /** Yarn colour of each warp (see `warpColorsFor`); default the neutral warp colour. */
+  warpColors?: readonly string[];
+  /** The twining yarn (Color A). The second strand is drawn a shade lighter or darker. */
+  color: string;
+  /** Twining row 1 or 2: row 2 twists the other way. */
+  row: 1 | 2;
+  cellMin?: number;
+  cell?: number;
+  height?: number;
+  testID?: string;
+};
+
+/**
+ * A row of twining: two strands that cross between every warp, so each warp has one strand in
+ * front and one behind, alternating. Row 2 crosses the other way. Decorative (hidden from screen
+ * readers); the card around it carries the words.
+ */
+export function TwiningStrip({ count, warpColors, color, row, cellMin = 10, cell: fixed, height = STRIP_HEIGHT, testID }: TwiningStripProps) {
+  const theme = useTheme();
+  const { cell, onLayout } = useStripCell(count, cellMin, fixed);
+  const second = useMemo(() => shadeOf(color), [color]);
+  const width = count * cell;
+  const neutral = theme.colors.warp;
+  const all = useMemo(() => new Array<boolean>(count).fill(false), [count]);
+  const warps = threadLayer(true, all, (i) => (warpColors && warpColors.length ? warpColors[i % warpColors.length] : neutral), cell, height);
+  const mid = height / 2;
+  const d = Math.max(3, height * 0.14);
+  const sw = Math.max(3, Math.min(7, cell * 0.42, height * 0.13));
+  // Row 1 and row 2 put the front loop on opposite sides of the middle: the twist turns the other way.
+  const sign = row === 1 ? 1 : -1;
+  const back: string[] = ['', ''];
+  const front: string[] = ['', ''];
+  for (let i = 0; i < count; i++) {
+    const x = i * cell + cell / 2;
+    const h = cell / 2;
+    for (const s of [0, 1]) {
+      const inFront = (i + s) % 2 === 0;
+      const y = mid + (inFront ? sign * d : -sign * d);
+      const piece = `M${x - h} ${mid}C${x - h / 2} ${mid} ${x - h / 2} ${y} ${x} ${y}C${x + h / 2} ${y} ${x + h / 2} ${mid} ${x + h} ${mid}`;
+      if (inFront) front[s] += piece;
+      else back[s] += piece;
+    }
+  }
+  const strand = (d0: string, c: string, key: string) =>
+    d0 ? <Path key={key} d={d0} stroke={c} strokeWidth={sw} strokeLinecap="round" fill="none" /> : null;
+  const svg = (
+    <Svg
+      testID={testID}
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants">
+      {strand(back[0], color, 'b0')}
+      {strand(back[1], second, 'b1')}
+      {warps.fills.map((f) => (
+        <Path key={`w-${f.color}`} d={f.d} fill={f.color} />
+      ))}
+      {warps.shade ? <Path d={warps.shade} fill={theme.colors.warpShade} /> : null}
+      {strand(front[0], color, 'f0')}
+      {strand(front[1], second, 'f1')}
+    </Svg>
+  );
   return onLayout ? (
     <View onLayout={onLayout} style={{ alignSelf: 'stretch', overflow: 'hidden' }}>
       {svg}

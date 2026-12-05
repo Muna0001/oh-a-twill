@@ -3,9 +3,11 @@ export { TilePreview, type TilePreviewProps } from './TilePreview';
 export {
   WarpStrip,
   PictureStrip,
+  TwiningStrip,
   WarpNumbers,
   StripScroller,
   type WarpStripProps,
+  type TwiningStripProps,
   type PictureStripProps,
   type WarpNumbersProps,
   type StripScrollerProps,
@@ -29,12 +31,15 @@ export { PicturePreview, type PicturePreviewProps } from './PicturePreview';
 export { MathPanel, type MathPanelProps } from './MathPanel';
 export { RepeatList, type RepeatListProps } from './RepeatList';
 export { ColorOrder, type ColorOrderProps } from './ColorOrder';
+export { TwiningCard, type TwiningCardProps } from './TwiningCard';
 export { WeaveGallery } from './WeaveGallery';
 export {
   colorOrderParts,
   colorOrderSegments,
   describeColorOrder,
   mergeRuns,
+  shadeOf,
+  twiningEdges,
   mathItems,
   mathText,
   repeatLabels,

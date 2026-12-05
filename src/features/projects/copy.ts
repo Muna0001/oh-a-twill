@@ -10,6 +10,7 @@ export const copy = {
     emptyMessage: 'Pick a stitch on the Stitches tab and press “Start weaving”, or start one from a picture with “New from picture”.',
     status: (row: number, warps: number): string => `Row ${row} · ${plural(warps, 'warp')}`,
     finished: (warps: number): string => `Finished · ${plural(warps, 'warp')}`,
+    twining: (n: number, warps: number): string => `Twining ${n} of 2 · ${plural(warps, 'warp')}`,
     noPicture: 'No picture yet',
     lastWoven: (date: string): string => `Last woven ${date}`,
     open: (name: string): string => `Open ${name}`,
@@ -46,6 +47,9 @@ export const copy = {
     yarnColors: 'Yarn colors',
     colorA: 'Color A',
     colorB: 'Color B',
+    twiningField: 'Twining',
+    twiningLabel: 'Start and finish with twining',
+    twiningHint: '2 rows of twining before row 1 and after your last row, to lock the edges.',
     windWarp: 'Wind the warp',
     weaveWeft: 'Weave the weft',
     direction: 'Direction',
@@ -67,7 +71,9 @@ export const copy = {
   },
 
   settings: {
-    title: 'Settings',
+    title: 'App settings',
+    /** The gear at the top right of Stitches and Projects. */
+    open: 'App settings',
     newProjects: 'New projects',
     defaultWarps: 'Warp threads',
     defaultWarpsLabel: 'Default number of warp threads',

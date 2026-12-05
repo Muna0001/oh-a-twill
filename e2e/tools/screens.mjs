@@ -5,7 +5,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { DESKTOP, FLOWER, PHONE, openApp, playwright, press, quickStart, rowDone, settle, tab, visibleTestId, waitForRow } from '../lib.mjs';
+import { DESKTOP, FLOWER, PHONE, openApp, openAppSettings, playwright, press, quickStart, rowDone, settle, tab, visibleTestId, waitForRow } from '../lib.mjs';
 
 const out = process.argv[2] || 'docs/screens';
 const which = process.argv[3] || 'phone';
@@ -47,6 +47,9 @@ for (const vp of viewports) {
     await shot(page, '06-picture-empty');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, 'Choose a picture')]);
     await chooser.setFiles(FLOWER);
+    // New pictures start with two rows of twining.
+    await visibleTestId(page, 'picture-twining').waitFor({ timeout: 20000 });
+    await rowDone(page, 2, { testId: 'picture-next' });
     await visibleTestId(page, 'picture-row-card').waitFor({ timeout: 20000 });
     await shot(page, '07-picture-guide');
     await rowDone(page, 2, { testId: 'picture-next' });
@@ -55,7 +58,7 @@ for (const vp of viewports) {
     await page.goto(new URL('/projects', page.url()).href);
     await page.getByText('Picture 1').first().waitFor();
     await shot(page, '09-projects');
-    await tab(page, 'Settings');
+    await openAppSettings(page);
     await page.getByText('Appearance').first().waitFor();
     await shot(page, '10-settings');
     await context.close();

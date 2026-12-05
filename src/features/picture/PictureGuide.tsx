@@ -7,7 +7,7 @@ import { useProject, useProjects, useSettings, type PicturePatch, type PicturePr
 import { scrollIntoView, tapHaptic, useHapticTrigger, useKeepAwake, useRowKeys } from '@/platform';
 import { BottomBar, Button, Chip, EmptyState, Header, Panel, Screen, Stepper, Text, useTheme } from '@/ui';
 import { LIMITS } from '@/engine';
-import { PicturePreview } from '@/weave';
+import { PicturePreview, TwiningCard } from '@/weave';
 
 import { pictureCopy as copy } from './copy';
 import { PicturePanel } from './PicturePanel';
@@ -84,11 +84,17 @@ function Guide({ project }: { project: PictureProject }) {
   const ready = !!(project.imageUri && pic);
   const H = pic?.H ?? 0;
   const row = project.row;
-  const finished = ready && row > H;
+  const { phase, enabled: twiningOn, row: twiningRow } = project.twining;
+  const twining = ready && (phase === 'start' || phase === 'end');
+  // Done after the finish twining, or past the last row without it (H + 1 means finished).
+  const finished = ready && (phase === 'done' || (phase === 'weave' && row > H));
+  const canPrev = ready && (phase === 'start' ? twiningRow === 2 : phase === 'weave' ? row > 1 || twiningOn : true);
+  // Pictures have no start-edge setting: twining starts at warp 1, start and finish alike.
+  const twiningColor = useSettings((st) => st.defaultColors[0]);
   const errorText = pickError ?? (status === 'error' ? messageFor(error) : null);
 
   const onPrev = () => {
-    if (!ready || row <= 1) return;
+    if (!canPrev) return;
     useProjects.getState().prevRow(id);
     scrollIntoView(cardRef.current, scrollRef.current);
   };
@@ -111,12 +117,17 @@ function Guide({ project }: { project: PictureProject }) {
   const footer = (
     <BottomBar
       testID="picture-bar"
-      left={<Button size="lg" icon="chevron-left" label={copy.back} accessibilityLabel={copy.previousRow} disabled={!ready || row <= 1} onPress={onPrev} testID="picture-prev" />}
+      left={<Button size="lg" icon="chevron-left" label={copy.back} accessibilityLabel={copy.previousRow} disabled={!canPrev} onPress={onPrev} testID="picture-prev" />}
       center={
         ready && finished ? (
           <View accessibilityLiveRegion="polite">
             <Chip tone="mint" icon="check" label={copy.finished} testID="picture-finished" />
           </View>
+        ) : twining ? (
+          // An element, not a string, so the label may take two lines instead of wrapping the bar.
+          <Text weight="semibold" tabular align="center" numberOfLines={2} accessibilityLiveRegion="polite">
+            {copy.twining(twiningRow)}
+          </Text>
         ) : ready ? (
           copy.row(row)
         ) : (
@@ -157,13 +168,18 @@ function Guide({ project }: { project: PictureProject }) {
           onPick={onPick}
           onDropFile={onDropFile}
           onChange={update}
+          onTwining={(on) => useProjects.getState().setTwining(id, on)}
         />
       </Panel>
 
       {ready && pic ? (
         <>
           <View ref={cardRef}>
-            <RowCard pic={pic} weave={project.weave} row={row} onRestart={() => useProjects.getState().setRow(id, 1)} />
+            {twining ? (
+              <TwiningCard phase={phase === 'start' ? 'start' : 'end'} row={twiningRow} warps={pic.W} startLtr color={twiningColor} testID="picture-twining" />
+            ) : (
+              <RowCard pic={pic} weave={project.weave} row={row} onRestart={() => useProjects.getState().setRow(id, 1)} />
+            )}
           </View>
           <Panel>
             <Text variant="heading">{copy.previewTitle}</Text>

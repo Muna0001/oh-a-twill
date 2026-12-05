@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 
 import {
+  openAppSettings,
   BASE_URL,
   DESKTOP,
   PHONE,
@@ -76,9 +77,11 @@ for (const { name, browser } of list) {
       assert.equal(await radio('Twills').getAttribute('aria-checked'), 'true');
       assert.equal(await radio('All').getAttribute('aria-checked'), 'false');
       assert.equal(await page.getByRole('tab', { name: 'Stitches' }).getAttribute('aria-selected'), 'true');
-      assert.equal(await page.getByRole('tab', { name: 'Settings' }).getAttribute('aria-selected'), 'false');
+      assert.equal(await page.getByRole('tab', { name: 'Projects' }).getAttribute('aria-selected'), 'false');
+      // Two tabs only: App settings is the gear at the top right.
+      assert.equal(await page.getByRole('tab').count(), 2);
 
-      await page.getByRole('tab', { name: 'Settings' }).click();
+      await openAppSettings(page);
       const awake = page.getByRole('checkbox', { name: 'Keep the screen awake while weaving' });
       assert.equal(await awake.getAttribute('aria-checked'), 'true');
       await awake.click();
@@ -101,9 +104,9 @@ for (const { name, browser } of list) {
       await waitForRow(page, 2);
       await settle(page);
       await page.locator('body').click({ position: { x: 1, y: 1 } });
-      const seen = await tabThrough(page, 8);
+      const seen = await tabThrough(page, 9);
       const names = seen.map((s) => s.name);
-      const order = ['Back', 'Project settings', 'Weft color: Color A. Change', 'Back to row 1', 'Drawdown', 'The math', 'Previous row', 'Row done'];
+      const order = ['Back', 'Project settings', 'Weft color: Color A. Change', 'Back to row 1', 'Finish weaving', 'Drawdown', 'The math', 'Previous row', 'Row done'];
       assert.deepEqual(names, order);
       for (const s of seen) assert.ok(s.ring, `focus ring on ${s.name}`);
       // Enter on the focused Row done advances.
@@ -198,7 +201,7 @@ for (const { name, browser } of list) {
       assert.ok(Math.abs(left - right) <= 2, `centred (${left} vs ${right})`);
       assert.ok(box.width <= 720 - 32, `width ${box.width}`);
       const tabs = await page.getByRole('tab').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
-      assert.ok(tabs[2].right - tabs[0].left <= 720, 'tab bar items sit in the same column');
+      assert.ok(tabs[tabs.length - 1].right - tabs[0].left <= 720, 'tab bar items sit in the same column');
       assertNoErrors(errors, 'desktop');
       await context.close();
     });

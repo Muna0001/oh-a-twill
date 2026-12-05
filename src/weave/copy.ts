@@ -73,6 +73,29 @@ export const weaveCopy = {
 
   repeatRowNumber: (n: number): string => `${n}.`,
 
+  twining: {
+    title: (n: 1 | 2): string => `Twining ${n} of 2`,
+    start: 'Start',
+    finish: 'Finish',
+    yarn: 'Any yarn works. It’s drawn here in Color A.',
+    stepsLabel: 'Steps',
+    row1: (edge: number, other: number): string[] => [
+      'Cut a length of yarn about 4 times as wide as your warp and fold it in half.',
+      `Loop the fold around warp ${edge}, so one strand lies in front of the warps and one behind.`,
+      'At each warp, cross the strands: the back strand comes to the front and the front strand goes to the back, always crossing the same way.',
+      `At warp ${other}, take both strands around it and turn back.`,
+    ],
+    row2: (edge: number): string[] => [
+      'Twine back across the same way, but cross the strands the opposite way. The two rows make a neat chain.',
+      `At warp ${edge}, finish with both strands at the back.`,
+    ],
+    tipStart: 'Push both rows down snugly against the bottom of the loom.',
+    tipFinish: 'Push both rows down snugly onto your last row. Leave tails at least 10 cm (4 in) long to weave in later.',
+    /** The strip's sentence for screen readers. */
+    stripSentence: (n: 1 | 2, ltr: boolean, from: number, to: number): string =>
+      `Twining row ${n} of 2, ${ltr ? 'left to right' : 'right to left'}, from warp ${from} to warp ${to}: two strands crossing between every warp.`,
+  },
+
   colorOrder: {
     /** Unit for a run of the colour order. */
     unit: (kind: 'warp' | 'weft', n: number): string => (kind === 'warp' ? (n === 1 ? 'thread' : 'threads') : n === 1 ? 'row' : 'rows'),

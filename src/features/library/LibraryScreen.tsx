@@ -4,6 +4,7 @@ import { ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { CATEGORIES, getStitch, listStitches } from '@/catalog';
 import type { StitchCategory } from '@/engine';
+import { AppSettingsButton } from '@/features/projects';
 import { importPictureDataUrl } from '@/media';
 import { readLegacy, type LegacyData } from '@/platform/legacyImport';
 import { useProject, useProjects, useSettings, type Project } from '@/store';
@@ -71,10 +72,12 @@ export function LibraryScreen() {
 
   return (
     <Screen scroll>
-      <View style={{ marginBottom: theme.spacing.xl, minHeight: theme.minTouch, justifyContent: 'center' }}>
-        <Text variant="title" accessibilityRole="header">
+      {/* Like Header: the gear wraps below the title only when the text is zoomed far up. */}
+      <View style={{ marginBottom: theme.spacing.xl, minHeight: theme.minTouch, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.sm }}>
+        <Text variant="title" accessibilityRole="header" style={{ flexGrow: 1, flexShrink: 1, flexBasis: 100 }}>
           {copy.title}
         </Text>
+        <AppSettingsButton />
       </View>
 
       {legacy && offerLegacy ? <LegacyOffer legacy={legacy} /> : null}
@@ -166,7 +169,15 @@ function HeroCard({ testID, children }: { testID: string; children: ReactNode })
 function ContinueCard({ project }: { project: Project }) {
   const theme = useTheme();
   const stitch = project.kind === 'pattern' ? getStitch(project.stitchId) : undefined;
-  const meta = project.kind === 'pattern' ? copy.rowAndWarps(project.row, project.warps) : copy.pictureRowAndWarps(project.row, project.warps);
+  const { phase, row: twiningRow } = project.twining;
+  const meta =
+    phase === 'start' || phase === 'end'
+      ? copy.twiningAndWarps(twiningRow, project.warps)
+      : phase === 'done'
+        ? copy.finishedAndWarps(project.warps)
+        : project.kind === 'pattern'
+          ? copy.rowAndWarps(project.row, project.warps)
+          : copy.pictureRowAndWarps(project.row, project.warps);
   return (
     <HeroCard testID="continue-card">
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.lg, alignItems: 'center' }}>
@@ -245,6 +256,8 @@ async function importLegacy(data: LegacyData): Promise<void> {
     setup: data.pattern.setup,
     colors: data.pattern.colors,
     row: data.pattern.row,
+    // Already on the loom: no start twining (it can be turned on in setup for the finish).
+    twining: false,
   });
   let openId = patternId;
   if (data.picture) {
@@ -260,6 +273,7 @@ async function importLegacy(data: LegacyData): Promise<void> {
         weave: data.picture.weave,
         row: data.picture.row,
         warps: data.warps,
+        twining: false,
       });
       if (data.mode === 'pic') openId = pictureId;
     } catch {

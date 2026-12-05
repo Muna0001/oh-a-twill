@@ -39,6 +39,13 @@ beforeEach(async () => {
 });
 
 describe('LibraryScreen', () => {
+  it('has the App settings gear at the top right', async () => {
+    const { router } = jest.requireMock('expo-router') as { router: { push: jest.Mock } };
+    await render(<LibraryScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'App settings' }));
+    expect(router.push).toHaveBeenCalledWith('/settings');
+  });
+
   it('shows the title and every stitch', async () => {
     await render(<LibraryScreen />);
     expect(screen.getByText('Stitches')).toBeTruthy();

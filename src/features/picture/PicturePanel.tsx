@@ -65,10 +65,12 @@ export type PicturePanelProps = {
   /** Web drag and drop. */
   onDropFile: (file: File) => void;
   onChange: (patch: { weave?: PicWeave; k?: number; rows?: number; tidy?: boolean }) => void;
+  /** Turn start and finish twining on or off. */
+  onTwining: (enabled: boolean) => void;
 };
 
 /** The "Picture" panel: the add card, or the thumbnail, palette and settings. */
-export function PicturePanel({ project, pic, building, error, picking, onPick, onDropFile, onChange }: PicturePanelProps) {
+export function PicturePanel({ project, pic, building, error, picking, onPick, onDropFile, onChange, onTwining }: PicturePanelProps) {
   const theme = useTheme();
   const has = !!(project.imageUri && pic);
   const thumb = useThumbnail(has ? project.imageUri : null);
@@ -196,6 +198,16 @@ export function PicturePanel({ project, pic, building, error, picking, onPick, o
         <View>
           <FieldLabel>{copy.cleanup}</FieldLabel>
           <Checkbox checked={project.tidy} onChange={(tidy) => onChange({ tidy })} label={copy.tidy} />
+        </View>
+        <View style={{ flexBasis: '100%' }}>
+          <FieldLabel>{copy.twiningField}</FieldLabel>
+          <Checkbox
+            checked={project.twining.enabled}
+            onChange={onTwining}
+            label={copy.twiningLabel}
+            hint={copy.twiningHint}
+            testID="picture-twining-toggle"
+          />
         </View>
       </View>
     </>

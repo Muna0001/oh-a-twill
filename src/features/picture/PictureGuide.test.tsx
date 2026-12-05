@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import type { PaletteColor } from '@/engine';
 import type { BuildPictureParams, BuiltPicture } from '@/media';
-import { resetStoresForTests, useProjects, useSettings, type PictureProject } from '@/store';
+import { resetStoresForTests, useProjects, useSettings, type NewPicture, type PictureProject } from '@/store';
 
 import { pictureCopy } from './copy';
 import { PictureGuide } from './PictureGuide';
@@ -69,8 +69,9 @@ function project(id: string): PictureProject {
   return useProjects.getState().projects[id] as PictureProject;
 }
 
-function seed(extra: Partial<PictureProject> = {}): string {
-  return useProjects.getState().createPicture({ name: 'Flower', imageUri: 'pic://1', imageW: 240, imageH: 300, ...extra });
+/** A picture project with twining off unless `extra` says otherwise (the twining tests turn it on). */
+function seed(extra: Partial<NewPicture> = {}): string {
+  return useProjects.getState().createPicture({ name: 'Flower', imageUri: 'pic://1', imageW: 240, imageH: 300, twining: false, ...extra });
 }
 
 /** Let the debounce run out and the build promise settle. */
@@ -213,6 +214,45 @@ describe('PictureGuide', () => {
     expect(project(id).row).toBe(5);
     await fireEvent.press(screen.getByTestId('picture-prev'));
     expect(project(id).row).toBe(4);
+  });
+
+  it('with twining: two start rows, the picture rows, two finish rows, then Finished', async () => {
+    const id = seed({ twining: true });
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(screen.getByTestId('picture-twining-title')).toHaveTextContent('Twining 1 of 2');
+    expect(screen.getByTestId('picture-twining-phase')).toHaveTextContent('Start');
+    expect(screen.getByTestId('picture-bar')).toHaveTextContent(/Twining 1 of 2/);
+    expect(screen.getByTestId('picture-prev')).toBeDisabled();
+    await fireEvent.press(screen.getByTestId('picture-next'));
+    await fireEvent.press(screen.getByTestId('picture-next'));
+    expect(screen.getByTestId('picture-bar')).toHaveTextContent(/Row 1/);
+    expect(screen.getByTestId('picture-prev')).not.toBeDisabled();
+    for (let i = 0; i < 4; i++) await fireEvent.press(screen.getByTestId('picture-next'));
+    expect(project(id)).toMatchObject({ row: 4, twining: { phase: 'end', row: 1 } });
+    expect(screen.getByTestId('picture-twining-phase')).toHaveTextContent('Finish');
+    await fireEvent.press(screen.getByTestId('picture-next'));
+    expect(screen.getByTestId('picture-twining-tip')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('picture-next'));
+    expect(project(id)).toMatchObject({ row: 5, twining: { phase: 'done' } });
+    expect(screen.getByText(pictureCopy.finishedSub(4))).toBeTruthy();
+    expect(screen.getByTestId('picture-next')).toBeDisabled();
+    await fireEvent.press(screen.getByTestId('picture-prev'));
+    expect(screen.getByTestId('picture-twining-title')).toHaveTextContent('Twining 2 of 2');
+  });
+
+  it('turns twining on and off from the picture settings', async () => {
+    const id = seed();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    const toggle = screen.getByTestId('picture-twining-toggle');
+    expect(toggle.props.accessibilityState.checked).toBe(false);
+    await fireEvent.press(toggle);
+    expect(project(id).twining).toEqual({ enabled: true, phase: 'start', row: 1 });
+    expect(screen.getByTestId('picture-twining-title')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('picture-twining-toggle'));
+    expect(project(id).twining).toEqual({ enabled: false, phase: 'weave', row: 1 });
+    expect(screen.queryByTestId('picture-twining-title')).toBeNull();
   });
 
   it('plays the haptic on the Row done tap only, and only when the setting is on', async () => {
