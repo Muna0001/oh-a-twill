@@ -274,6 +274,8 @@ async function importLegacy(data: LegacyData): Promise<void> {
         row: data.picture.row,
         warps: data.warps,
         twining: false,
+        // Already on the loom: keep the old picture matching so the grid does not change.
+        algo: 1,
       });
       if (data.mode === 'pic') openId = pictureId;
     } catch {

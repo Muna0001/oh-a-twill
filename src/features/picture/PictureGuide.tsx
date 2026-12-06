@@ -1,16 +1,18 @@
 import { router, useIsFocused } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { importPictureFile, messageFor, pickPicture, type PickedPicture, type PickSource } from '@/media';
 import { useProject, useProjects, useSettings, type PicturePatch, type PictureProject } from '@/store';
 import { scrollIntoView, tapHaptic, useHapticTrigger, useKeepAwake, useRowKeys } from '@/platform';
 import { BottomBar, Button, Chip, EmptyState, Header, Panel, Screen, Stepper, Text, useTheme } from '@/ui';
-import { LIMITS } from '@/engine';
+import { LIMITS, type CropRect } from '@/engine';
 import { PicturePreview, TwiningCard } from '@/weave';
 
 import { pictureCopy as copy } from './copy';
-import { PicturePanel } from './PicturePanel';
+import { CropStep } from './CropStep';
+import { HowItWeaves } from './HowItWeaves';
+import { PicturePanel, UpdatingNote, useThumbnail } from './PicturePanel';
 import { RowCard } from './RowCard';
 import { usePictureGrid } from './usePictureGrid';
 
@@ -46,6 +48,12 @@ function Guide({ project }: { project: PictureProject }) {
   const { pic, status, error } = usePictureGrid(project);
   const [pickError, setPickError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  /** The crop step: for a picture just picked (not stored on the project yet), or to change the crop. */
+  const [cropping, setCropping] = useState<{ picked: PickedPicture } | 'edit' | null>(null);
+  /** "Try it": a v2 preview for a picture made before v2. */
+  const [trying, setTrying] = useState(false);
+  const tryProject = useMemo(() => (trying ? { ...project, algo: 2 as const } : null), [trying, project]);
+  const tryGrid = usePictureGrid(tryProject, true);
   const cardRef = useRef<ComponentRef<typeof View>>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const rowDoneRef = useRef<ComponentRef<typeof Pressable>>(null);
@@ -59,14 +67,24 @@ function Guide({ project }: { project: PictureProject }) {
 
   const update = useCallback((patch: PicturePatch) => useProjects.getState().updatePicture(id, patch), [id]);
 
-  const applyPicked = useCallback(
-    (picked: PickedPicture | null) => {
-      if (!picked) return;
-      setPickError(null);
-      update({ imageUri: picked.uri, imageW: picked.width, imageH: picked.height });
-    },
-    [update],
-  );
+  const applyPicked = useCallback((picked: PickedPicture | null) => {
+    if (!picked) return;
+    setPickError(null);
+    setTrying(false);
+    setCropping({ picked });
+  }, []);
+
+  const onCropDone = (crop: CropRect | null) => {
+    if (cropping && cropping !== 'edit') {
+      const { picked } = cropping;
+      update({ imageUri: picked.uri, imageW: picked.width, imageH: picked.height, crop });
+    } else {
+      update({ crop });
+    }
+    setCropping(null);
+  };
+  const cropUri = cropping === 'edit' ? project.imageUri : (cropping?.picked.uri ?? null);
+  const cropSrc = useThumbnail(cropUri);
 
   const runImport = useCallback(
     (load: () => Promise<PickedPicture | null>) => {
@@ -81,7 +99,10 @@ function Guide({ project }: { project: PictureProject }) {
   const onPick = useCallback((source: PickSource) => runImport(() => pickPicture(source)), [runImport]);
   const onDropFile = useCallback((file: File) => runImport(() => importPictureFile(file)), [runImport]);
 
-  const ready = !!(project.imageUri && pic);
+  const analysis = pic?.analysis ?? null;
+  // A poor picture's row guide waits behind "Weave it anyway" (remembered on the project).
+  const guideHidden = analysis?.level === 'poor' && !project.weaveAnyway;
+  const ready = !!(project.imageUri && pic) && !guideHidden && !trying && !cropping;
   const H = pic?.H ?? 0;
   const row = project.row;
   const { phase, enabled: twiningOn, row: twiningRow } = project.twining;
@@ -159,36 +180,105 @@ function Guide({ project }: { project: PictureProject }) {
       </Panel>
 
       <Panel>
-        <PicturePanel
-          project={project}
-          pic={pic}
-          building={status === 'building'}
-          error={errorText}
-          picking={picking}
-          onPick={onPick}
-          onDropFile={onDropFile}
-          onChange={update}
-          onTwining={(on) => useProjects.getState().setTwining(id, on)}
-        />
+        {cropping ? (
+          <CropStep
+            key={cropUri ?? ''}
+            src={cropSrc}
+            imageW={cropping === 'edit' ? project.imageW : cropping.picked.width}
+            imageH={cropping === 'edit' ? project.imageH : cropping.picked.height}
+            initial={cropping === 'edit' ? project.crop : null}
+            onDone={onCropDone}
+          />
+        ) : (
+          <PicturePanel
+            project={project}
+            pic={pic}
+            building={status === 'building'}
+            error={errorText}
+            picking={picking}
+            onPick={onPick}
+            onDropFile={onDropFile}
+            onChange={update}
+            onTwining={(on) => useProjects.getState().setTwining(id, on)}
+            onCrop={() => setCropping('edit')}
+          />
+        )}
       </Panel>
 
-      {ready && pic ? (
-        <>
-          <View ref={cardRef}>
-            {twining ? (
-              <TwiningCard phase={phase === 'start' ? 'start' : 'end'} row={twiningRow} warps={pic.W} startLtr color={twiningColor} testID="picture-twining" />
+      {pic && project.algo === 1 && !cropping ? (
+        trying ? (
+          <Panel testID="picture-offer-trying">
+            <Text>{copy.offerTrying}</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm, marginTop: theme.spacing.lg }}>
+              <Button
+                variant="primary"
+                label={copy.offerUse}
+                disabled={!tryGrid.pic}
+                onPress={() => {
+                  update({ algo: 2 });
+                  setTrying(false);
+                }}
+                testID="picture-offer-use"
+              />
+              <Button label={copy.offerKeep} onPress={() => setTrying(false)} testID="picture-offer-keep" />
+            </View>
+            {tryGrid.pic ? (
+              <View style={{ marginTop: theme.spacing.lg }}>
+                <PicturePreview testID="picture-offer-preview" pic={tryGrid.pic} currentRow={tryGrid.pic.H + 1} onJump={() => {}} />
+              </View>
             ) : (
-              <RowCard pic={pic} weave={project.weave} row={row} onRestart={() => useProjects.getState().setRow(id, 1)} />
+              <View style={{ marginTop: theme.spacing.md }}>
+                <UpdatingNote />
+              </View>
             )}
-          </View>
-          <Panel>
-            <Text variant="heading">{copy.previewTitle}</Text>
-            <Text variant="hint" style={{ marginTop: theme.spacing.xs, marginBottom: theme.spacing.md }}>
-              {copy.previewHint}
-            </Text>
-            <PicturePreview testID="picture-preview" pic={pic} currentRow={row} onJump={(r) => useProjects.getState().setRow(id, Math.min(H, Math.max(1, r)), H)} />
           </Panel>
-        </>
+        ) : (
+          <Panel testID="picture-offer">
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+              <Text style={{ flexShrink: 1 }}>{copy.offer}</Text>
+              <Button label={copy.offerTry} onPress={() => setTrying(true)} testID="picture-offer-try" />
+            </View>
+          </Panel>
+        )
+      ) : null}
+
+      {analysis && pic && !cropping && !trying ? (
+        <HowItWeaves
+          analysis={analysis}
+          warps={pic.W}
+          k={project.k}
+          onUseWarps={(warps) => update({ warps })}
+          onCrop={() => setCropping('edit')}
+          onFewerColors={() => update({ k: Math.max(LIMITS.colors.min, project.k - 1) })}
+          onWeaveAnyway={guideHidden ? () => update({ weaveAnyway: true }) : undefined}
+        />
+      ) : null}
+
+      {ready && pic ? (
+        <View ref={cardRef}>
+          {twining ? (
+            <TwiningCard phase={phase === 'start' ? 'start' : 'end'} row={twiningRow} warps={pic.W} startLtr color={twiningColor} testID="picture-twining" />
+          ) : (
+            <RowCard pic={pic} weave={project.weave} row={row} onRestart={() => useProjects.getState().setRow(id, 1)} />
+          )}
+        </View>
+      ) : null}
+      {pic && project.imageUri && !cropping && !trying ? (
+        // Shown for a poor picture too (its row guide is not), so the person can see why.
+        <Panel>
+          <Text variant="heading">{copy.previewTitle}</Text>
+          <Text variant="hint" style={{ marginTop: theme.spacing.xs, marginBottom: theme.spacing.md }}>
+            {ready ? copy.previewHint : copy.previewHintLooking}
+          </Text>
+          <PicturePreview
+            testID="picture-preview"
+            pic={pic}
+            currentRow={ready ? row : pic.H + 1}
+            onJump={(r) => {
+              if (ready) useProjects.getState().setRow(id, Math.min(H, Math.max(1, r)), H);
+            }}
+          />
+        </Panel>
       ) : null}
     </Screen>
   );

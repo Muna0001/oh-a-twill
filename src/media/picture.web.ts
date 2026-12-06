@@ -7,7 +7,7 @@
  * to 1024 px on the long side (the reference kept 320), and it lives in
  * IndexedDB as a blob (`uri` = `idb:<id>`) instead of a data URL in localStorage.
  */
-import { boxAverage } from '@/engine/picture';
+import { boxAverage, type CropRect } from '@/engine/picture';
 
 import { guarded, isImageType, PictureError } from './errors';
 import {
@@ -18,7 +18,6 @@ import {
   MAX_STORED_SIDE,
   newPictureId,
   parseImageDataUrl,
-  SAMPLE_FACTOR,
 } from './shared';
 import type { MediaApi, PickedPicture, PickSource } from './types';
 
@@ -298,12 +297,15 @@ function pickPicture(_source: PickSource): Promise<PickedPicture | null> {
 
 /* ---------- Sampling ---------- */
 
-/** The first half of `processPic`: draw at 4x on white, read the pixels, average 4 x 4 blocks. */
-async function readSamples(uri: string, W: number, H: number): Promise<Float32Array> {
+/**
+ * The first half of `processPic`: draw (the crop of) the picture at `factor` times
+ * the grid on white, read the pixels, average factor x factor blocks.
+ */
+async function readSamples(uri: string, W: number, H: number, crop: CropRect | null, factor: number): Promise<Float32Array> {
   const decoded = await decode(await blobFor(uri), 'image');
   try {
-    const cw = W * SAMPLE_FACTOR;
-    const ch = H * SAMPLE_FACTOR;
+    const cw = W * factor;
+    const ch = H * factor;
     const canvas = makeCanvas(cw, ch);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new PictureError('unreadable');
@@ -311,8 +313,13 @@ async function readSamples(uri: string, W: number, H: number): Promise<Float32Ar
     ctx.fillRect(0, 0, cw, ch);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(decoded.source, 0, 0, cw, ch);
-    return boxAverage(ctx.getImageData(0, 0, cw, ch).data, cw, ch, SAMPLE_FACTOR);
+    if (crop) {
+      const { width, height } = decoded;
+      ctx.drawImage(decoded.source, crop.x * width, crop.y * height, crop.w * width, crop.h * height, 0, 0, cw, ch);
+    } else {
+      ctx.drawImage(decoded.source, 0, 0, cw, ch);
+    }
+    return boxAverage(ctx.getImageData(0, 0, cw, ch).data, cw, ch, factor);
   } finally {
     decoded.close();
   }
@@ -320,7 +327,7 @@ async function readSamples(uri: string, W: number, H: number): Promise<Float32Ar
 
 const sampler = createSampler(readSamples);
 const samplePicture = sampler.samplePicture;
-const buildPicture = createBuilder(samplePicture);
+const buildPicture = createBuilder(samplePicture, sampler.sampleSource);
 
 /* ---------- Thumbnails and deletion ---------- */
 
@@ -341,6 +348,7 @@ function thumbnailSource(uri: string): Promise<string> {
 
 async function deletePicture(uri: string): Promise<void> {
   sampler.forget(uri);
+  buildPicture.forget(uri);
   const id = idOf(uri);
   if (id === null) return;
   const pending = objectUrls.get(id);

@@ -5,7 +5,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { DESKTOP, FLOWER, PHONE, openApp, openAppSettings, playwright, press, quickStart, rowDone, settle, tab, visibleTestId, waitForRow } from '../lib.mjs';
+import { DESKTOP, FLOWER, PHONE, openApp, openAppSettings, playwright, press, quickStart, rowDone, settle, tab, useWholePicture, visibleTestId, waitForRow } from '../lib.mjs';
 
 const out = process.argv[2] || 'docs/screens';
 const which = process.argv[3] || 'phone';
@@ -47,6 +47,9 @@ for (const vp of viewports) {
     await shot(page, '06-picture-empty');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, 'Choose a picture')]);
     await chooser.setFiles(FLOWER);
+    await visibleTestId(page, 'picture-crop').waitFor({ timeout: 20000 });
+    await shot(page, '06-picture-crop');
+    await useWholePicture(page);
     // New pictures start with two rows of twining.
     await visibleTestId(page, 'picture-twining').waitFor({ timeout: 20000 });
     await rowDone(page, 2, { testId: 'picture-next' });

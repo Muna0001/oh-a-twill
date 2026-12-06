@@ -186,7 +186,7 @@ describe('legacy import offer', () => {
     const pattern = all.find((p) => p.kind === 'pattern');
     const picture = all.find((p) => p.kind === 'picture');
     expect(pattern).toMatchObject({ name: 'Herringbone', stitchId: 'herring', warps: 32, row: 17, setup: { start: 2, mirror: true, side: 'right' }, colors: ['#112233', '#AABBCC'] });
-    expect(picture).toMatchObject({ imageUri: 'idb://pic-1', imageW: 240, imageH: 300, rows: 40, k: 6, tidy: false, weave: 'plain', row: 9, warps: 32 });
+    expect(picture).toMatchObject({ imageUri: 'idb://pic-1', imageW: 240, imageH: 300, rows: 40, k: 6, tidy: false, weave: 'plain', row: 9, warps: 32, algo: 1, crop: null });
     expect(useProjects.getState().lastOpenedId).toBe(pattern!.id);
   });
 

@@ -27,7 +27,7 @@ export {
   type WeftTagProps,
 } from './chips';
 export { Drawdown, type DrawdownProps } from './Drawdown';
-export { PicturePreview, type PicturePreviewProps } from './PicturePreview';
+export { PicturePreview, previewCell, PREVIEW_CELL, type PicturePreviewProps } from './PicturePreview';
 export { MathPanel, type MathPanelProps } from './MathPanel';
 export { RepeatList, type RepeatListProps } from './RepeatList';
 export { ColorOrder, type ColorOrderProps } from './ColorOrder';

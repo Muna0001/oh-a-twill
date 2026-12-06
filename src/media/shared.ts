@@ -1,4 +1,17 @@
-import { autoRows, quantize } from '@/engine/picture';
+import {
+  analyzePicture,
+  autoRows,
+  cleanCrop,
+  fitPalette,
+  preparePicture,
+  quantize,
+  sourceSize,
+  toPictureGrid,
+  voteGrid,
+  type CropRect,
+  type PictureModel,
+  type PreparedPicture,
+} from '@/engine/picture';
 import { LIMITS } from '@/engine/types';
 
 import { guarded, PictureError } from './errors';
@@ -52,25 +65,38 @@ export class LruCache<V> {
   }
 }
 
-function sampleKey(uri: string, W: number, H: number): string {
-  return `${W}x${H}|${uri}`;
+function cropKey(crop: CropRect | null | undefined): string {
+  const c = cleanCrop(crop);
+  return c ? [c.x, c.y, c.w, c.h].map((v) => v.toFixed(4)).join(',') : 'all';
+}
+
+function sampleKey(uri: string, W: number, H: number, crop: CropRect | null | undefined, factor: number): string {
+  return `${W}x${H}x${factor}|${cropKey(crop)}|${uri}`;
 }
 
 /**
- * Wraps a platform sampler with the (uri, W, H) cache, so changing k or tidy
+ * The platform half of sampling: draw the picture (or the `crop` of it) onto
+ * white at (W * factor) x (H * factor) and average factor x factor blocks
+ * (`boxAverage`). Returns W * H r, g, b triples.
+ */
+export type ReadPixels = (uri: string, W: number, H: number, crop: CropRect | null, factor: number) => Promise<Float32Array>;
+
+/**
+ * Wraps a platform sampler with a (uri, crop, W, H) cache, so changing k or tidy
  * does not read the image again. Concurrent calls share one read. Failures
  * are not cached and come out as PictureError.
  */
-export function createSampler(read: (uri: string, W: number, H: number) => Promise<Float32Array>) {
+export function createSampler(read: ReadPixels) {
   const cache = new LruCache<Promise<Float32Array>>(SAMPLE_CACHE_SIZE);
 
-  function samplePicture(uri: string, W: number, H: number): Promise<Float32Array> {
-    const key = sampleKey(uri, W, H);
+  function sample(uri: string, W: number, H: number, crop: CropRect | null | undefined, factor: number): Promise<Float32Array> {
+    const clean = cleanCrop(crop);
+    const key = sampleKey(uri, W, H, clean, factor);
     const hit = cache.get(key);
     if (hit) return hit;
     const pending = guarded(async () => {
       if (!uri || !Number.isInteger(W) || !Number.isInteger(H) || W < 1 || H < 1) throw new PictureError('unreadable');
-      const px = await read(uri, W, H);
+      const px = await read(uri, W, H, clean, factor);
       if (px.length !== W * H * 3) throw new PictureError('unreadable');
       return px;
     });
@@ -81,11 +107,21 @@ export function createSampler(read: (uri: string, W: number, H: number) => Promi
     return pending;
   }
 
+  /** v1: W * H pixels, each the average of a 4 x 4 block (the reference's sampling). */
+  function samplePicture(uri: string, W: number, H: number, crop?: CropRect | null): Promise<Float32Array> {
+    return sample(uri, W, H, crop, SAMPLE_FACTOR);
+  }
+
+  /** v2: the source, W x H pixels (see `sourceSize`), one sample per pixel. */
+  function sampleSource(uri: string, W: number, H: number, crop?: CropRect | null): Promise<Float32Array> {
+    return sample(uri, W, H, crop, 1);
+  }
+
   function forget(uri: string): void {
     cache.deleteWhere((key) => key.endsWith(`|${uri}`));
   }
 
-  return { samplePicture, forget, clear: () => cache.clear() };
+  return { samplePicture, sampleSource, forget, clear: () => cache.clear() };
 }
 
 /** Lets the UI paint (a spinner, say) before a long synchronous step. */
@@ -97,26 +133,89 @@ function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
-/** Grid height: the chosen row count, or the picture's shape when `rows` is 0. */
-export function resolveRows(p: Pick<BuildPictureParams, 'imageW' | 'imageH' | 'warps' | 'rows'>): { H: number; autoH: number } {
+/** The size of the part of the picture that is woven: the crop of imageW x imageH. */
+export function croppedSize(p: { imageW: number; imageH: number; crop?: CropRect | null }): { w: number; h: number } {
+  const c = cleanCrop(p.crop);
+  return c ? { w: p.imageW * c.w, h: p.imageH * c.h } : { w: p.imageW, h: p.imageH };
+}
+
+/** Grid height: the chosen row count, or the shape of the picture (or its crop) when `rows` is 0. */
+export function resolveRows(p: Pick<BuildPictureParams, 'imageW' | 'imageH' | 'warps' | 'rows' | 'crop'>): { H: number; autoH: number } {
   const { min, max } = LIMITS.rows;
-  const autoH = clamp(autoRows(p.warps, p.imageW, p.imageH), min, max);
+  const { w, h } = croppedSize(p);
+  const autoH = clamp(autoRows(p.warps, w, h), min, max);
   const H = p.rows ? clamp(Math.round(p.rows), min, max) : autoH;
   return { H, autoH };
 }
 
-/** samplePicture, then quantize: the same steps as `processPic` in the reference. */
-export function createBuilder(samplePicture: (uri: string, W: number, H: number) => Promise<Float32Array>) {
-  return function buildPicture(p: BuildPictureParams): Promise<BuiltPicture> {
+/** Prepared sources and fitted palettes for v2, per picture, crop (and k). */
+const MODEL_CACHE_SIZE = 6;
+
+/**
+ * Builds a grid. v1 (the default): samplePicture, then quantize, the same steps as
+ * `processPic` in the reference. v2: the source is sampled once per picture and
+ * crop, the palette fitted once per k, and each warp count only votes and is scored.
+ */
+export function createBuilder(
+  samplePicture: (uri: string, W: number, H: number, crop?: CropRect | null) => Promise<Float32Array>,
+  sampleSource?: (uri: string, W: number, H: number, crop?: CropRect | null) => Promise<Float32Array>,
+) {
+  const prepared = new LruCache<Promise<PreparedPicture>>(MODEL_CACHE_SIZE);
+  const models = new LruCache<Promise<PictureModel>>(MODEL_CACHE_SIZE);
+
+  function modelFor(p: BuildPictureParams, crop: CropRect | null): Promise<PictureModel> {
+    const read = sampleSource ?? ((uri, W, H, c) => samplePicture(uri, W, H, c));
+    const base = `${cropKey(crop)}|${p.imageUri}`;
+    const key = `${Math.max(2, Math.min(8, Math.round(p.k)))}|${base}`;
+    const hit = models.get(key);
+    if (hit) return hit;
+    let prep = prepared.get(base);
+    if (!prep) {
+      const { w, h } = croppedSize({ ...p, crop });
+      const size = sourceSize(w, h);
+      prep = read(p.imageUri, size.W, size.H, crop).then(async (px) => {
+        await nextMacrotask();
+        return preparePicture(px, size.W, size.H);
+      });
+      prepared.set(base, prep);
+      prep.catch(() => prepared.delete(base));
+    }
+    const pending = prep.then(async (pp) => {
+      await nextMacrotask();
+      return fitPalette(pp, p.k);
+    });
+    models.set(key, pending);
+    pending.catch(() => models.delete(key));
+    return pending;
+  }
+
+  function buildPicture(p: BuildPictureParams): Promise<BuiltPicture> {
     return guarded(async () => {
       const W = Math.round(p.warps);
       if (!p.imageUri || !(W >= 1) || !(p.imageW > 0) || !(p.imageH > 0)) throw new PictureError('unreadable');
-      const { H, autoH } = resolveRows({ ...p, warps: W });
-      const px = await samplePicture(p.imageUri, W, H);
+      const crop = cleanCrop(p.crop);
+      const { H, autoH } = resolveRows({ ...p, warps: W, crop });
+      if (p.algo !== 2) {
+        const px = await samplePicture(p.imageUri, W, H, crop);
+        await nextMacrotask();
+        return { ...quantize(px, W, H, p.k, p.tidy), autoH, analysis: null };
+      }
+      const model = await modelFor(p, crop);
       await nextMacrotask();
-      return { ...quantize(px, W, H, p.k, p.tidy), autoH };
+      const cells = voteGrid(model, W, H, p.tidy);
+      const { w, h } = croppedSize({ ...p, crop });
+      const analysis = analyzePicture(model, { warps: W, rows: H, autoRows: H === autoH, tidy: p.tidy, aspect: w / h, cells });
+      return { ...toPictureGrid(model, cells, W, H), autoH, analysis };
     });
-  };
+  }
+
+  /** Drops everything cached for a picture. */
+  function forget(uri: string): void {
+    prepared.deleteWhere((key) => key.endsWith(`|${uri}`));
+    models.deleteWhere((key) => key.endsWith(`|${uri}`));
+  }
+
+  return Object.assign(buildPicture, { forget, clear: () => (prepared.clear(), models.clear()) });
 }
 
 /** Longest side scaled down to `max`; never scaled up. Mirrors the reference's rounding. */

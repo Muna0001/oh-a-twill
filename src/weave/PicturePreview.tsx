@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
 
 import type { PictureGrid } from '@/engine';
-import { useTheme } from '@/ui';
+import { Button, useTheme } from '@/ui';
 
 import { weaveCopy } from './copy';
 import { GridView, fitCell, useAvailableWidth } from './GridView';
@@ -18,6 +18,18 @@ export type PicturePreviewProps = {
   testID?: string;
 };
 
+/** Cell sizes for the preview: fitted to the width (down to 2 px), or zoomed (6 px and up, scrolling sideways). */
+export const PREVIEW_CELL = { fitMin: 2, zoomMin: 6, max: 28 } as const;
+
+/**
+ * Whole-pixel cell size for a `cols`-wide preview in `width` px. Fitted (the default)
+ * shows every warp at once, down to 2 px a cell; zoomed keeps cells at least 6 px and
+ * scrolls sideways when they do not fit.
+ */
+export function previewCell(width: number, cols: number, zoom: boolean): number {
+  return fitCell(width, cols, 0, zoom ? PREVIEW_CELL.zoomMin : PREVIEW_CELL.fitMin, PREVIEW_CELL.max);
+}
+
 /**
  * The whole picture as it will be woven, in a `surfaceAlt` well. The current row is framed in papaya, rows still to weave
  * (above it) are lightened, tapping a row jumps to it, and it keeps the current row in view.
@@ -27,7 +39,11 @@ export function PicturePreview({ pic, currentRow, onJump, maxHeight, testID }: P
   const theme = useTheme();
   const window = useWindowDimensions();
   const [width, onLayout] = useAvailableWidth();
-  const cell = fitCell(width, W, 0, 6, 28);
+  const [zoom, setZoom] = useState(false);
+  const fitted = previewCell(width, W, false);
+  // Zoom only does something when fitting had to go below the zoomed minimum.
+  const canZoom = fitted < PREVIEW_CELL.zoomMin;
+  const cell = previewCell(width, W, zoom && canZoom);
   const limit = maxHeight ?? Math.round(window.height * 0.7);
   const viewport = Math.min(limit, H * cell);
   const finished = currentRow > H;
@@ -53,7 +69,8 @@ export function PicturePreview({ pic, currentRow, onJump, maxHeight, testID }: P
         rows={H}
         colorAt={colorAt}
         cell={cell}
-        lines
+        // Warp lines would hide cells this small.
+        lines={cell >= PREVIEW_CELL.zoomMin}
         highlightRow={finished ? undefined : yCurrent}
         dimRows={dimRows}
         dimOpacity={0.65}
@@ -76,6 +93,15 @@ export function PicturePreview({ pic, currentRow, onJump, maxHeight, testID }: P
           )}
         </ScrollView>
       </View>
+      {canZoom ? (
+        <Button
+          variant="link"
+          label={zoom ? weaveCopy.previewFit : weaveCopy.previewZoom}
+          onPress={() => setZoom((z) => !z)}
+          testID={testID ? `${testID}-zoom` : undefined}
+          style={{ marginTop: theme.spacing.xs, marginBottom: -theme.spacing.sm }}
+        />
+      ) : null}
     </View>
   );
 }

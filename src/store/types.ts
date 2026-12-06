@@ -1,4 +1,5 @@
 /** Store contracts. Frozen after WP0. See PLAN.md section 5. */
+import type { CropRect } from '@/engine/picture';
 import type { PatternSetup, PicWeave, Side } from '@/engine/types';
 
 /** Where a project is in its weave: start twining, the pattern rows, finish twining, done. */
@@ -43,6 +44,16 @@ export interface PictureProject extends ProjectBase {
   k: number;
   tidy: boolean;
   weave: PicWeave;
+  /**
+   * Picture matching: 1 = the reference app's (kept for projects saved before v2, so a
+   * grid never changes mid-weave), 2 = v2 (docs/briefs/picture-v2.md). Contract change
+   * authorised by the picture-v2 brief, part D.
+   */
+  algo: 1 | 2;
+  /** The part of the picture to weave, as fractions of its width and height; null = all of it. */
+  crop: CropRect | null;
+  /** The person chose to weave a picture rated "poor" anyway (shows the row guide). Reset by a new picture. */
+  weaveAnyway: boolean;
 }
 
 export type Project = PatternProject | PictureProject;
