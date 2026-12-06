@@ -1,7 +1,8 @@
 import { View } from 'react-native';
 
 import type { AnalysisReason, PictureAnalysis } from '@/engine';
-import { Button, Chip, Panel, Text, useTheme } from '@/ui';
+import type { BuiltRepeat } from '@/media';
+import { Button, Checkbox, Chip, Panel, Text, useTheme } from '@/ui';
 
 import { pictureCopy as copy } from './copy';
 
@@ -15,7 +16,47 @@ export type HowItWeavesProps = {
   onFewerColors: () => void;
   /** Shown on a poor picture while its row guide is hidden. */
   onWeaveAnyway?: () => void;
+  /** A repeating pattern found in a photo of a weaving (picture v4), and its switch. */
+  repeat?: BuiltRepeat | null;
+  onRepeat?: (on: boolean) => void;
 };
+
+/** Repeats in the picture, to the nearest half: "2", "1.5". */
+export function repeatCount(n: number): string {
+  const r = Math.max(0.5, Math.round(n * 2) / 2);
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+/** At most this many "Use N warps" chips. */
+const MAX_REPEAT_CHIPS = 3;
+
+/** The repeating-pattern part of the card (docs/briefs/picture-v4.md, part D). */
+function RepeatSection({ repeat, warps, onRepeat, onUseWarps }: { repeat: BuiltRepeat; warps: number; onRepeat: (on: boolean) => void; onUseWarps: (warps: number) => void }) {
+  const theme = useTheme();
+  const mirrored = repeat.symmetry.mirrorX || repeat.symmetry.mirrorY;
+  const chips = repeat.on ? repeat.suggestions.filter((s) => s.warps !== warps).slice(0, MAX_REPEAT_CHIPS) : [];
+  return (
+    <View testID="picture-repeat" style={{ marginTop: theme.spacing.md, gap: theme.spacing.sm }}>
+      <Text testID="picture-repeat-line">
+        {copy.repeatFound(repeatCount(repeat.across), repeatCount(repeat.down))}
+        {repeat.on ? ` ${copy.repeatSame}` : ''}
+      </Text>
+      {repeat.on && mirrored ? (
+        <Text variant="hint" testID="picture-repeat-mirrored">
+          {copy.repeatMirrored}
+        </Text>
+      ) : null}
+      <Checkbox checked={repeat.on} onChange={onRepeat} label={copy.repeatToggle} testID="picture-repeat-toggle" />
+      {chips.length ? (
+        <View accessibilityLabel={copy.repeatWarpsLabel} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+          {chips.map((s) => (
+            <Chip key={s.warps} tone="outline" label={copy.repeatUseWarps(s.warps, s.repeats, s.cells)} onPress={() => onUseWarps(s.warps)} testID={`picture-repeat-warps-${s.warps}`} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 /** The words for a problem reason, or null for the information-only ones. */
 function problemText(r: AnalysisReason): string | null {
@@ -40,7 +81,7 @@ function hintText(r: AnalysisReason): string | null {
 }
 
 /** The "How this will weave" card (docs/briefs/picture-v2.md, part E). */
-export function HowItWeaves({ analysis, warps, k, onUseWarps, onCrop, onFewerColors, onWeaveAnyway }: HowItWeavesProps) {
+export function HowItWeaves({ analysis, warps, k, onUseWarps, onCrop, onFewerColors, onWeaveAnyway, repeat, onRepeat }: HowItWeavesProps) {
   const theme = useTheme();
   const { level, reasons, recommendedWarps } = analysis;
   const problems = reasons.map(problemText).filter((t): t is string => !!t);
@@ -99,6 +140,7 @@ export function HowItWeaves({ analysis, warps, k, onUseWarps, onCrop, onFewerCol
         </View>
       )}
       {hintBlock}
+      {repeat && onRepeat ? <RepeatSection repeat={repeat} warps={warps} onRepeat={onRepeat} onUseWarps={onUseWarps} /> : null}
       {actions}
     </Panel>
   );

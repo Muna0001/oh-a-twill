@@ -1,4 +1,4 @@
-import type { CropRect, PictureAnalysis, ThreadEstimate, WeavingCrop } from '@/engine/picture';
+import type { CropRect, PictureAnalysis, RepeatSummary, ThreadEstimate, WeavingCrop } from '@/engine/picture';
 import type { PictureGrid } from '@/engine/types';
 
 export type PickSource = 'library' | 'camera';
@@ -32,14 +32,23 @@ export interface BuildPictureParams {
   rowsPerWarp?: number;
   /** 'weaving' reads a photo of a weaving through its thread texture (v2 only). Default 'picture'. */
   source?: 'picture' | 'weaving';
+  /**
+   * Weaving mode: weave a repeating pattern's repeats all the same ('auto', when one is found)
+   * or read each cell on its own ('off'). Default 'off' (docs/briefs/picture-v4.md, part D).
+   */
+  repeat?: 'auto' | 'off';
 }
+
+/** A repeating pattern found in a photo of a weaving, and whether the grid weaves it (`on`). */
+export type BuiltRepeat = RepeatSummary & { on: boolean };
 
 /**
  * `autoH` is the row count that matches the picture's (or crop's) shape at this warp count.
  * `analysis` says how well it will weave (v2 only; null for v1).
  * `threads`: the warps and rows counted in a photo of a weaving (v2 weaving mode only).
+ * `repeat`: the repeating pattern found in a photo of a weaving (v2 weaving mode only; null when none).
  */
-export type BuiltPicture = PictureGrid & { autoH: number; analysis: PictureAnalysis | null; threads?: ThreadEstimate | null };
+export type BuiltPicture = PictureGrid & { autoH: number; analysis: PictureAnalysis | null; threads?: ThreadEstimate | null; repeat?: BuiltRepeat | null };
 
 /** Where a photo of a weaving is woven (docs/briefs/picture-v3.md, part B). */
 export type SuggestedCrop = WeavingCrop;

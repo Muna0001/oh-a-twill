@@ -21,12 +21,12 @@ type Done = { key: string; imageUri: string; pic: BuiltPicture | null; error: un
 /** Everything that changes the grid. The weave is not here: it only changes how rows are woven. */
 function buildKey(p: PictureProject): string {
   const c = p.crop;
-  return [p.id, p.imageUri, p.imageW, p.imageH, p.warps, p.rows, p.k, p.tidy ? 1 : 0, p.algo, c ? `${c.x},${c.y},${c.w},${c.h}` : 'all', p.rowsPerWarp, p.source].join('|');
+  return [p.id, p.imageUri, p.imageW, p.imageH, p.warps, p.rows, p.k, p.tidy ? 1 : 0, p.algo, c ? `${c.x},${c.y},${c.w},${c.h}` : 'all', p.rowsPerWarp, p.source, p.repeat].join('|');
 }
 
 /**
  * Builds the picture grid for a picture project, debounced, ignoring stale results.
- * Changing the picture, crop, matching, warps, rows, row density, source, colors or cleanup rebuilds; changing
+ * Changing the picture, crop, matching, warps, rows, row density, source, repeat, colors or cleanup rebuilds; changing
  * the weave does not. When a new grid arrives the project's row is clamped to H + 1,
  * unless `preview` is set (a grid that is only being looked at, like "Try it").
  */
@@ -45,13 +45,14 @@ export function usePictureGrid(project: PictureProject | null | undefined, previ
   const crop = project?.crop ?? null;
   const rowsPerWarp = project?.rowsPerWarp ?? 1;
   const source = project?.source ?? 'picture';
+  const repeat = project?.repeat ?? 'off';
   const key = project && imageUri ? buildKey(project) : null;
 
   useEffect(() => {
     if (!id || !imageUri || key === null) return;
     let stale = false;
     const timer = setTimeout(() => {
-      buildPicture({ imageUri, imageW, imageH, warps, rows, k, tidy, algo, crop, rowsPerWarp, source }).then(
+      buildPicture({ imageUri, imageW, imageH, warps, rows, k, tidy, algo, crop, rowsPerWarp, source, repeat }).then(
         (pic) => {
           if (stale) return;
           setDone({ key, imageUri, pic, error: null });
@@ -69,7 +70,7 @@ export function usePictureGrid(project: PictureProject | null | undefined, previ
     };
     // `crop` is in `key`; the object itself may be a new one with the same values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, key, imageUri, imageW, imageH, warps, rows, k, tidy, algo, rowsPerWarp, source, preview]);
+  }, [id, key, imageUri, imageW, imageH, warps, rows, k, tidy, algo, rowsPerWarp, source, repeat, preview]);
 
   if (!imageUri || key === null) return { pic: null, status: 'idle', error: null };
   // A grid from a different picture is never shown, not even while the new one builds.

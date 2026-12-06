@@ -57,14 +57,14 @@ describe('saved state, v4 → v5', () => {
     };
     await AsyncStorage.setItem(PROJECTS_KEY, JSON.stringify({ version: 4, state: { projects: { pic: v4Picture, pat }, order: ['pic', 'pat'], lastOpenedId: null } }));
     await rehydrateStores();
-    expect(picture('pic')).toEqual({ ...v4Picture, rowsPerWarp: 1, source: 'picture' });
+    expect(picture('pic')).toEqual({ ...v4Picture, rowsPerWarp: 1, source: 'picture', repeat: 'off' });
     expect(P().projects.pat).toEqual(pat);
     P().rename('pic', 'Owl 2');
     await flush();
     const saved = JSON.parse((await AsyncStorage.getItem(PROJECTS_KEY))!);
     expect(saved.version).toBe(PROJECTS_VERSION);
-    expect(PROJECTS_VERSION).toBe(5);
-    expect(saved.state.projects.pic).toMatchObject({ rowsPerWarp: 1, source: 'picture' });
+    expect(PROJECTS_VERSION).toBe(6);
+    expect(saved.state.projects.pic).toMatchObject({ rowsPerWarp: 1, source: 'picture', repeat: 'off' });
   });
 
   it('a v5 project keeps its values; bad ones are repaired', async () => {
@@ -74,7 +74,7 @@ describe('saved state, v4 → v5', () => {
     await AsyncStorage.setItem(PROJECTS_KEY, JSON.stringify({ version: 5, state: { projects: { good, bad, high }, order: [], lastOpenedId: null } }));
     await rehydrateStores();
     expect(picture('good')).toMatchObject({ rowsPerWarp: 2, source: 'weaving' });
-    expect(picture('bad')).toMatchObject({ rowsPerWarp: 1, source: 'picture' });
+    expect(picture('bad')).toMatchObject({ rowsPerWarp: 1, source: 'picture', repeat: 'off' });
     expect(picture('high').rowsPerWarp).toBe(2);
   });
 });

@@ -132,7 +132,7 @@ describe('PictureGuide', () => {
     expect(project(id)).toMatchObject({ imageUri: 'pic://new', imageW: 240, imageH: 300, rows: 0, row: 1, crop: null, algo: 2 });
     await settle();
     expect(media.buildPicture).toHaveBeenCalledTimes(1);
-    expect(media.buildPicture).toHaveBeenLastCalledWith({ imageUri: 'pic://new', imageW: 240, imageH: 300, warps: 24, rows: 0, k: 4, tidy: true, algo: 2, crop: null, rowsPerWarp: 1.5, source: 'picture' });
+    expect(media.buildPicture).toHaveBeenLastCalledWith({ imageUri: 'pic://new', imageW: 240, imageH: 300, warps: 24, rows: 0, k: 4, tidy: true, algo: 2, crop: null, rowsPerWarp: 1.5, source: 'picture', repeat: 'auto' });
     expect(screen.getByText(pictureCopy.size(4, 4, 2))).toBeTruthy();
     expect(screen.getByText('10 squares')).toBeTruthy();
     expect(screen.getByTestId('picture-next')).not.toBeDisabled();
@@ -567,5 +567,82 @@ describe('PictureGuide: picture v3', () => {
     await act(async () => useProjects.getState().updatePicture(id, { source: 'weaving' }));
     await settle();
     expect(screen.queryByTestId('picture-threads')).toBeNull();
+  });
+});
+
+describe('PictureGuide: picture v4 (repeating patterns)', () => {
+  const found = (on: boolean): NonNullable<BuiltPicture['repeat']> => ({
+    on,
+    across: 2.05,
+    down: 1.8,
+    kind: 'centred',
+    symmetry: { mirrorX: true, mirrorY: true, rotate180: true },
+    confidence: 0.54,
+    cells: 12,
+    rows: 18,
+    whole: true,
+    suggestions: [
+      { warps: 24, repeats: 2, cells: 12 },
+      { warps: 32, repeats: 2, cells: 16 },
+      { warps: 40, repeats: 2, cells: 20 },
+      { warps: 48, repeats: 2, cells: 24 },
+      { warps: 56, repeats: 2, cells: 28 },
+    ],
+  });
+  const withRepeat = () => {
+    media.buildPicture.mockImplementation((p) =>
+      Promise.resolve({
+        // As wide as the project's warps, like a real build.
+        W: p.warps,
+        H: 4,
+        grid: new Uint8Array(p.warps * 4),
+        palette,
+        autoH: 4,
+        analysis: { level: 'good', score: 0.9, recommendedWarps: null, reasons: [], lightingCorrected: false, mergedColors: 0 },
+        repeat: found(p.repeat === 'auto'),
+      }),
+    );
+  };
+
+  it('says what it found; the chips set whole repeats (not the current count, at most 3); the switch turns it off', async () => {
+    withRepeat();
+    const id = seed({ algo: 2, source: 'weaving' });
+    expect(project(id).repeat).toBe('auto');
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ repeat: 'auto', source: 'weaving' }));
+    expect(screen.getByTestId('picture-repeat-line')).toHaveTextContent(`${pictureCopy.repeatFound('2', '2')} ${pictureCopy.repeatSame}`);
+    expect(screen.getByText(pictureCopy.repeatMirrored)).toBeTruthy();
+    expect(screen.queryByTestId('picture-repeat-warps-24')).toBeNull();
+    expect(screen.getByText(pictureCopy.repeatUseWarps(32, 2, 16))).toBeTruthy();
+    expect(screen.getByTestId('picture-repeat-warps-40')).toBeTruthy();
+    expect(screen.getByTestId('picture-repeat-warps-48')).toBeTruthy();
+    expect(screen.queryByTestId('picture-repeat-warps-56')).toBeNull();
+    await fireEvent.press(screen.getByTestId('picture-repeat-warps-40'));
+    expect(project(id).warps).toBe(40);
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ warps: 40, repeat: 'auto' }));
+    await fireEvent.press(screen.getByTestId('picture-repeat-toggle'));
+    expect(project(id).repeat).toBe('off');
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ repeat: 'off' }));
+    // Off: the finding stays, without the promise, the hint or the chips.
+    expect(screen.getByTestId('picture-repeat-line')).toHaveTextContent(pictureCopy.repeatFound('2', '2'));
+    expect(screen.queryByText(pictureCopy.repeatSame, { exact: false })).toBeNull();
+    expect(screen.queryByTestId('picture-repeat-mirrored')).toBeNull();
+    expect(screen.queryByTestId('picture-repeat-warps-32')).toBeNull();
+    await fireEvent.press(screen.getByTestId('picture-repeat-toggle'));
+    expect(project(id).repeat).toBe('auto');
+  });
+
+  it('no card for a plain picture, or when nothing repeats', async () => {
+    withRepeat();
+    await render(<PictureGuide projectId={seed({ algo: 2 })} />);
+    await settle();
+    expect(screen.queryByTestId('picture-repeat')).toBeNull();
+    media.buildPicture.mockImplementation((p) => Promise.resolve({ ...fixture(p.rows || 4), repeat: null }));
+    await act(async () => useProjects.getState().updatePicture(Object.keys(useProjects.getState().projects)[0], { source: 'weaving' }));
+    await settle();
+    expect(screen.queryByTestId('picture-repeat')).toBeNull();
   });
 });

@@ -282,6 +282,8 @@ function Guide({ project }: { project: PictureProject }) {
           onCrop={() => setCropping('edit')}
           onFewerColors={() => update({ k: Math.max(LIMITS.colors.min, project.k - 1) })}
           onWeaveAnyway={guideHidden ? () => update({ weaveAnyway: true }) : undefined}
+          repeat={project.source === 'weaving' ? pic.repeat : null}
+          onRepeat={(on) => update({ repeat: on ? 'auto' : 'off' })}
         />
       ) : null}
 
