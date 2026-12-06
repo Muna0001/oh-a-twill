@@ -11,7 +11,7 @@ import { setStoreHydrated } from './hydration';
 import { useSettings } from './settings';
 import { isLegacyDefaultColors } from './legacy';
 import { jsonStorage, PROJECTS_KEY } from './storage';
-import type { PatternProject, PictureProject, Project, Twining, TwiningPhase } from './types';
+import type { PatternProject, PictureProject, PictureSource, Project, Twining, TwiningPhase } from './types';
 import {
   clampK,
   clampRow,
@@ -20,13 +20,17 @@ import {
   cleanBool,
   cleanColors,
   cleanName,
+  cleanRowsPerWarp,
   cleanSetup,
   cleanSize,
   cleanWeave,
   isRecord,
 } from './validate';
 
-export const PROJECTS_VERSION = 4;
+export const PROJECTS_VERSION = 5;
+
+/** Rows per warp for a new picture project (picture-v3 brief, part A). Saved projects keep theirs. */
+export const NEW_ROWS_PER_WARP = 1.5;
 
 /* ---------- File hooks (injected, so the store has no file-system import) ---------- */
 
@@ -98,6 +102,10 @@ export interface NewPicture {
   /** Picture matching. Default 2 (v2). The legacy import passes 1, so an imported weave keeps its grid. */
   algo?: 1 | 2;
   crop?: CropRect | null;
+  /** Default `NEW_ROWS_PER_WARP` (1.5). */
+  rowsPerWarp?: number;
+  /** Default 'picture'. */
+  source?: PictureSource;
 }
 
 export interface PatternPatch {
@@ -123,6 +131,10 @@ export interface PicturePatch {
   /** null = the whole picture. */
   crop?: CropRect | null;
   weaveAnyway?: boolean;
+  /** Row density. Like warps and rows, it keeps the row (clamped when the picture gets shorter). */
+  rowsPerWarp?: number;
+  /** A new picture goes back to 'picture' unless the same patch says otherwise. */
+  source?: PictureSource;
 }
 
 export interface ProjectsState extends ProjectsData {
@@ -131,8 +143,9 @@ export interface ProjectsState extends ProjectsData {
   /** Changing stitchId resets start to 0 and row to 1; changing start resets row to 1. */
   updatePattern: (id: string, patch: PatternPatch) => void;
   /**
-   * A new imageUri resets rows to 0 (auto), crop to none, weaveAnyway to false and row to 1,
-   * and deletes the old file if unused. A new algo also goes back to row 1.
+   * A new imageUri resets rows to 0 (auto), crop to none, weaveAnyway to false, source to
+   * 'picture' and row to 1, and deletes the old file if unused. A new algo also goes back to
+   * row 1. Row density, like warps and rows, keeps the row (the grid clamps it).
    */
   updatePicture: (id: string, patch: PicturePatch) => void;
   rename: (id: string, name: string) => void;
@@ -205,6 +218,10 @@ function cleanAlgo(v: unknown, fallback: 1 | 2): 1 | 2 {
 function patchCrop(v: unknown, fallback: CropRect | null): CropRect | null {
   if (v === undefined) return fallback;
   return isRecord(v) ? cleanCrop(v as unknown as CropRect) : null;
+}
+
+function cleanSource(v: unknown, fallback: PictureSource): PictureSource {
+  return v === 'picture' || v === 'weaving' ? v : fallback;
 }
 
 function cleanUri(v: unknown, fallback: string | null): string | null {
@@ -322,6 +339,8 @@ function sanitizeProject(raw: unknown): Project | null {
       algo: cleanAlgo(raw.algo, 1),
       crop: cleanCrop(isRecord(raw.crop) ? (raw.crop as unknown as CropRect) : null),
       weaveAnyway: cleanBool(raw.weaveAnyway, false),
+      rowsPerWarp: cleanRowsPerWarp(raw.rowsPerWarp, 1),
+      source: cleanSource(raw.source, 'picture'),
     };
   }
   return null;
@@ -362,6 +381,8 @@ export function sanitizeProjects(raw: unknown): ProjectsData {
  * in the `weave` phase.
  * v3 → v4: picture matching v2. Existing picture projects keep the old matching (`algo: 1`),
  * so their grid does not change mid-weave, with no crop.
+ * v4 → v5: row density and photos of weavings. Existing picture projects keep square cells
+ * (`rowsPerWarp: 1`), so their grid does not change mid-weave, and are plain pictures.
  */
 export function migrateProjects(persisted: unknown, version: number): ProjectsData {
   const state: Record<string, unknown> = isRecord(persisted) ? { ...persisted } : {};
@@ -393,6 +414,13 @@ export function migrateProjects(persisted: unknown, version: number): ProjectsDa
     const projects: Record<string, unknown> = { ...state.projects };
     for (const [id, p] of Object.entries(projects)) {
       if (isRecord(p) && p.kind === 'picture') projects[id] = { ...p, algo: 1, crop: null, weaveAnyway: false };
+    }
+    state.projects = projects;
+  }
+  if (version < 5 && isRecord(state.projects)) {
+    const projects: Record<string, unknown> = { ...state.projects };
+    for (const [id, p] of Object.entries(projects)) {
+      if (isRecord(p) && p.kind === 'picture') projects[id] = { ...p, rowsPerWarp: 1, source: 'picture' };
     }
     state.projects = projects;
   }
@@ -465,6 +493,8 @@ export const useProjects = create<ProjectsState>()(
             algo: cleanAlgo(input.algo, 2),
             crop: patchCrop(input.crop, null),
             weaveAnyway: false,
+            rowsPerWarp: cleanRowsPerWarp(input.rowsPerWarp, NEW_ROWS_PER_WARP),
+            source: cleanSource(input.source, 'picture'),
           };
           set((s) => commit(s, project, now));
           return id;
@@ -515,6 +545,8 @@ export const useProjects = create<ProjectsState>()(
               // A new picture starts uncropped, unless this patch says otherwise.
               crop: patchCrop(patch.crop, imageChanged ? null : p.crop),
               weaveAnyway: cleanBool(patch.weaveAnyway, imageChanged ? false : p.weaveAnyway),
+              rowsPerWarp: cleanRowsPerWarp(patch.rowsPerWarp, p.rowsPerWarp),
+              source: cleanSource(patch.source, imageChanged ? 'picture' : p.source),
               row: restart ? 1 : p.row,
               twining: restart ? resetTwining(p) : p.twining,
             };

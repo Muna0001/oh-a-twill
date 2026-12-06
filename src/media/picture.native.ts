@@ -17,6 +17,7 @@ import { decodePngToRgba } from './png';
 import {
   base64ToBytes,
   createBuilder,
+  createCropSuggester,
   createSampler,
   JPEG_QUALITY,
   MAX_STORED_SIDE,
@@ -190,6 +191,7 @@ async function readSamples(uri: string, W: number, H: number, crop: CropRect | n
 const sampler = createSampler(readSamples);
 const samplePicture = sampler.samplePicture;
 const buildPicture = createBuilder(samplePicture, sampler.sampleSource);
+const suggestWeavingCrop = createCropSuggester(sampler.sampleSource);
 
 async function thumbnailSource(uri: string): Promise<string> {
   return guarded(async () => fileFor(uri).uri);
@@ -198,6 +200,7 @@ async function thumbnailSource(uri: string): Promise<string> {
 async function deletePicture(uri: string): Promise<void> {
   sampler.forget(uri);
   buildPicture.forget(uri);
+  suggestWeavingCrop.forget(uri);
   try {
     const file = fileFor(uri);
     if (file.exists) file.delete();
@@ -210,9 +213,10 @@ async function deletePicture(uri: string): Promise<void> {
 export function resetMediaForTests(): void {
   sampler.clear();
   buildPicture.clear();
+  suggestWeavingCrop.clear();
 }
 
-export { buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, thumbnailSource };
+export { buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, suggestWeavingCrop, thumbnailSource };
 
 // Compile-time check that this file implements the whole interface.
-({ buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, thumbnailSource }) satisfies MediaApi;
+({ buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, suggestWeavingCrop, thumbnailSource }) satisfies MediaApi;

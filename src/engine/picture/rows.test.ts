@@ -109,6 +109,20 @@ describe('autoRows', () => {
     expect(autoRows(24, 1000, 10)).toBe(4);
     expect(autoRows(4, 100, 100)).toBe(4);
   });
+
+  test('rows per warp: round(warps x (h / w) x rowsPerWarp) (picture-v3, part A)', () => {
+    // The owner's panel: 24 warps on a crop about 1082 x 1172 px.
+    expect(autoRows(24, 1082, 1172, 1)).toBe(26);
+    expect(autoRows(24, 1082, 1172, 1.5)).toBe(39);
+    expect(autoRows(24, 1082, 1172, 2)).toBe(52);
+    expect(autoRows(24, 100, 100, 1.5)).toBe(36);
+    expect(autoRows(5, 2, 1, 1.5)).toBe(4); // 3.75 rounds to 4
+    expect(autoRows(6, 4, 3, 1.5)).toBe(7); // 6.75 rounds up
+    // The default, and anything unusable, is square cells.
+    expect(autoRows(24, 300, 400)).toBe(autoRows(24, 300, 400, 1));
+    expect(autoRows(24, 300, 400, 0)).toBe(32);
+    expect(autoRows(24, 300, 400, Number.NaN)).toBe(32);
+  });
 });
 
 describe('boxAverage', () => {

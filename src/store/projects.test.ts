@@ -564,8 +564,9 @@ describe('persistence', () => {
     expect(pattern('onlyA').colors).toEqual(['#c0392b', '#E4DCC8']);
     expect(pattern('onlyB').colors).toEqual(['#2E4C8F', '#ffffff']);
     expect(pattern('swapped').colors).toEqual(['#E4DCC8', '#2E4C8F']);
-    // v2 → v3 adds twining, off, to every existing project; v3 → v4 keeps old picture matching, uncropped.
-    expect(picture('pic')).toEqual({ ...pic, twining: { enabled: false, phase: 'weave', row: 1 }, algo: 1, crop: null, weaveAnyway: false });
+    // v2 → v3 adds twining, off, to every existing project; v3 → v4 keeps old picture matching, uncropped;
+    // v4 → v5 keeps square cells on a plain picture.
+    expect(picture('pic')).toEqual({ ...pic, twining: { enabled: false, phase: 'weave', row: 1 }, algo: 1, crop: null, weaveAnyway: false, rowsPerWarp: 1, source: 'picture' });
     expect(P().order).toEqual(stored.order);
     expect(P().lastOpenedId).toBe('oldDefault');
     for (const [id, p] of Object.entries(stored.projects)) expect(P().projects[id].updatedAt).toBe(p.updatedAt);

@@ -213,6 +213,21 @@ describe('PicturePreview', () => {
     expect(screen.getByTestId('pv-mark').props.style.height).toBe(cell + 4);
   });
 
+  it('draws packed rows shorter than a warp is wide (row density), and still maps taps to rows', async () => {
+    const onJump = jest.fn();
+    await render(<PicturePreview testID="pv" pic={pic} currentRow={1} onJump={onJump} rowsPerWarp={2} />);
+    const square = previewCell(278, 4, false);
+    const mark = screen.getByTestId('pv-mark');
+    const rowH = mark.props.style.height as number;
+    expect(screen.getByTestId('pv')).toHaveStyle({ width: 4 * square, height: 3 * rowH });
+    expect(rowH).toBeCloseTo(square / 2, 5);
+    expect(mark).toHaveStyle({ top: 2 * rowH });
+    await fireEvent.press(screen.getByTestId('pv-press'), { nativeEvent: { locationY: rowH / 2 } });
+    expect(onJump).toHaveBeenLastCalledWith(3);
+    await fireEvent.press(screen.getByTestId('pv-press'), { nativeEvent: { locationY: 1.5 * rowH } });
+    expect(onJump).toHaveBeenLastCalledWith(2);
+  });
+
   it('outlines nothing when finished', async () => {
     await render(<PicturePreview testID="pv" pic={pic} currentRow={4} onJump={() => {}} />);
     expect(screen.queryByTestId('pv-mark')).toBeNull();

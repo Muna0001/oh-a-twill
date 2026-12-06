@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Image, PanResponder, View, type LayoutChangeEvent, type PanResponderInstance } from 'react-native';
 
-import { cleanCrop, type CropRect } from '@/engine';
-import { Button, Text, useTheme } from '@/ui';
+import { cleanCrop, THREADS, type CropRect } from '@/engine';
+import { suggestWeavingCrop, type SuggestedCrop } from '@/media';
+import type { PictureSource } from '@/store';
+import { Button, Checkbox, Text, useTheme } from '@/ui';
 
 import { pictureCopy as copy } from './copy';
 
@@ -46,7 +48,7 @@ type Drag = {
 };
 
 /** PanResponders for the box (move) and each corner (resize), sharing one `Drag` state. */
-function makeDrag(setRect: (r: CropRect) => void): Drag {
+function makeDrag(setRect: (r: CropRect) => void, onDrag: (from: CropRect) => void): Drag {
   let current: CropRect = FULL;
   let size = { w: 0, h: 0 };
   const make = (apply: (start: CropRect, dx: number, dy: number) => CropRect): PanResponderInstance => {
@@ -57,6 +59,7 @@ function makeDrag(setRect: (r: CropRect) => void): Drag {
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
         start = current;
+        onDrag(current);
       },
       onPanResponderMove: (_e, g) => {
         const { w, h } = size;
@@ -82,12 +85,16 @@ function makeDrag(setRect: (r: CropRect) => void): Drag {
 export type CropStepProps = {
   /** What `<Image>` can show (from `thumbnailSource`), or null while it loads. */
   src: string | null;
+  /** The stored picture (for reading its thread texture), or null. */
+  uri: string | null;
   imageW: number;
   imageH: number;
   /** The crop to start from; null = the whole picture. */
   initial: CropRect | null;
-  /** null = the whole picture. */
-  onDone: (crop: CropRect | null) => void;
+  /** Whether "This is a photo of a weaving" starts on. */
+  initialSource: PictureSource;
+  /** crop null = the whole picture. */
+  onDone: (crop: CropRect | null, source: PictureSource) => void;
 };
 
 /**
@@ -95,14 +102,46 @@ export type CropStepProps = {
  * can be dragged, and resized from its corners (44 pt handles). PanResponder
  * works with touch on phones and with the mouse on the web.
  */
-export function CropStep({ src, imageW, imageH, initial, onDone }: CropStepProps) {
+export function CropStep({ src, uri, imageW, imageH, initial, initialSource, onDone }: CropStepProps) {
   const theme = useTheme();
   const aspect = imageW > 0 && imageH > 0 ? imageW / imageH : 1;
   const [box, setBox] = useState({ w: 0, h: 0 });
-  const [rect, setRect] = useState<CropRect>(initial ?? { x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
+  const [chosen, setRect] = useState<CropRect>(initial ?? { x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
+  const [weaving, setWeaving] = useState(initialSource === 'weaving');
+  /** The woven area and thread regularity read from the picture (picture v3), once loaded. */
+  const [suggestion, setSuggestion] = useState<SuggestedCrop | null>(null);
+  /** Set once the person moves the box: a suggested crop never moves it after that. */
+  const [touched, setTouched] = useState(initial !== null);
   // The gesture handlers live as long as the step; they read the latest box and rect here.
-  const [drag] = useState(() => makeDrag(setRect));
+  const [drag] = useState(() =>
+    makeDrag(setRect, (from) => {
+      setRect(from);
+      setTouched(true);
+    }),
+  );
+
+  useEffect(() => {
+    if (!uri) return;
+    let stale = false;
+    suggestWeavingCrop(uri, imageW, imageH).then(
+      (s) => {
+        if (!stale) setSuggestion(s);
+      },
+      () => {
+        // No suggestion: the step works as before.
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [uri, imageW, imageH]);
+
+  const suggested = suggestion?.crop ?? null;
+  // In weaving mode the box starts on the woven area, until the person moves it.
+  const framed = weaving && !touched && suggested !== null;
+  const rect = framed ? suggested : chosen;
   useEffect(() => drag.sync(rect, box), [drag, rect, box]);
+  const looksWoven = !!suggestion && suggestion.confidence >= THREADS.cropConfidence;
 
   const onLayout = (e: LayoutChangeEvent) => {
     const avail = e.nativeEvent.layout.width;
@@ -122,8 +161,23 @@ export function CropStep({ src, imageW, imageH, initial, onDone }: CropStepProps
         {copy.cropTitle}
       </Text>
       <Text variant="hint" style={{ marginTop: theme.spacing.xs }}>
-        {copy.cropHint}
+        {framed ? copy.weavingFramed : copy.cropHint}
       </Text>
+      <View style={{ marginTop: theme.spacing.md }}>
+        <Checkbox checked={weaving} onChange={setWeaving} label={copy.weavingLabel} hint={copy.weavingHint} testID="picture-weaving-toggle" />
+      </View>
+      {looksWoven && !weaving ? (
+        <View
+          testID="picture-weaving-offer"
+          accessibilityLiveRegion="polite"
+          style={[
+            theme.cards.well,
+            { marginTop: theme.spacing.md, padding: theme.spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: theme.spacing.sm },
+          ]}>
+          <Text style={{ flexShrink: 1 }}>{copy.weavingOffer}</Text>
+          <Button label={copy.weavingOfferAction} onPress={() => setWeaving(true)} testID="picture-weaving-offer-use" />
+        </View>
+      ) : null}
       <View onLayout={onLayout} style={{ marginTop: theme.spacing.lg, alignItems: 'center' }}>
         <View
           testID="picture-crop-frame"
@@ -170,8 +224,8 @@ export function CropStep({ src, imageW, imageH, initial, onDone }: CropStepProps
         </View>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm, marginTop: theme.spacing.xl }}>
-        <Button variant="primary" label={copy.cropArea} onPress={() => onDone(cleanCrop(rect))} testID="picture-crop-use" />
-        <Button label={copy.cropWhole} onPress={() => onDone(null)} testID="picture-crop-whole" />
+        <Button variant="primary" label={copy.cropArea} onPress={() => onDone(cleanCrop(rect), weaving ? 'weaving' : 'picture')} testID="picture-crop-use" />
+        <Button label={copy.cropWhole} onPress={() => onDone(null, weaving ? 'weaving' : 'picture')} testID="picture-crop-whole" />
       </View>
     </View>
   );

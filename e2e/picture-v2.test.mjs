@@ -2,7 +2,6 @@
 // poor-picture gate, "Use {N} warps", and the crop step. Every browser, phone and desktop.
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
-import { deflateSync } from 'node:zlib';
 
 import {
   FLOWER,
@@ -13,50 +12,13 @@ import {
   closeBrowsers,
   newPictureProject,
   openApp,
+  png,
   press,
   tab,
   visibleTestId,
 } from './lib.mjs';
 
 const T = { timeout: 120_000 };
-
-/** A PNG, made here (no picture files are committed for this): r, g, b per pixel. */
-function png(W, H, colorAt) {
-  const crcTable = Array.from({ length: 256 }, (_, n) => {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    return c >>> 0;
-  });
-  const crc = (buf) => {
-    let c = 0xffffffff;
-    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
-    return (c ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (type, data) => {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const sum = Buffer.alloc(4);
-    sum.writeUInt32BE(crc(body));
-    return Buffer.concat([len, body, sum]);
-  };
-  const raw = Buffer.alloc((W * 3 + 1) * H);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const [r, g, b] = colorAt(x, y);
-      const o = y * (W * 3 + 1) + 1 + x * 3;
-      raw[o] = r;
-      raw[o + 1] = g;
-      raw[o + 2] = b;
-    }
-  }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(W, 0);
-  ihdr.writeUInt32BE(H, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 2;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-}
 
 /** A fine black and white checkerboard (3 px squares): more detail than any frame loom can weave. */
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: png(480, 480, (x, y) => (Math.floor(x / 3) + Math.floor(y / 3)) % 2 ? [250, 250, 250] : [20, 20, 20]) };
@@ -149,13 +111,14 @@ for (const { name, browser } of list) {
         assert.ok(after.width < frame.width * 0.7 && after.height < frame.height * 0.5, JSON.stringify({ after, frame }));
         await visibleTestId(page, 'picture-crop-use').click();
         await page.locator('[data-testid="picture-twining"]:visible, [data-testid="picture-row-card"]:visible').first().waitFor({ timeout: 20000 });
-        // The flower is 240 x 300 (30 rows at 24 warps); a crop about 0.6 wide by 0.4 tall is wider than tall.
+        // The flower is 240 x 300: 45 rows at 24 warps, as new pictures pack 1.5 rows in the
+        // width of a warp. A crop about 0.6 wide by 0.4 tall is wider than tall: under 24 x 1.5.
         const rows = Number((await page.locator('#root').innerText()).match(/24 warps by (\d+) rows/)[1]);
-        assert.ok(rows < 24, `rows ${rows}`);
+        assert.ok(rows < 36, `rows ${rows}`);
         // "Crop" next to "Use another" opens it again; "Use whole picture" goes back to the picture's shape.
         await visibleTestId(page, 'picture-crop-open').click();
         await visibleTestId(page, 'picture-crop-whole').click();
-        await page.getByText(/24 warps by 30 rows/).locator('visible=true').first().waitFor({ timeout: 20000 });
+        await page.getByText(/24 warps by 45 rows/).locator('visible=true').first().waitFor({ timeout: 20000 });
         assertNoErrors(errors, 'picture v2 crop');
         await context.close();
       });

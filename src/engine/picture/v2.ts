@@ -10,12 +10,18 @@
  *       pixels it covers, then tidy                               (`gridFromModel`: cheap, per warp count)
  *
  * v1 (`quantize`) is untouched; projects say which one they use.
+ *
+ * Weaving mode (docs/briefs/picture-v3.md, part B), for photos of weavings: before the
+ * usual smoothing, a median over about one row pitch (measured on the photo) flattens
+ * each yarn bump into one patch; lightness counts for `V2.weavingLightness` of a and b
+ * when clustering; and two clusters that are one yarn in light and shade are merged.
  */
 import type { PaletteColor, PictureGrid } from '../types';
 import { hex, nameColor } from './color';
 import { tidyGrid } from './kmeans';
 import { linearToOklab, oklabToRgb, srgbToLinear } from './oklab';
-import { bilateral, boxBlur, median3 } from './resample';
+import { bilateral, boxBlur, median3, medianSeparable } from './resample';
+import { estimateThreads, strongestRepeats, THREADS, type ThreadEstimate } from './threads';
 
 /** A local alias: looking up the global `Math` in a hot loop is slow in some sandboxes (Jest's VM). */
 const M = Math;
@@ -65,6 +71,22 @@ export const V2 = {
   /** k-means++ starts per fit (the best is kept). */
   fitStarts: 4,
   kmeansIterations: 16,
+  /** Weaving mode: lightness is scaled by this against a and b for clustering (tuned on the owner's photo). */
+  weavingLightness: 0.5,
+  /**
+   * Weaving mode: texture removal. A separable median, `weavingMedianX` row pitches either
+   * side across and `weavingMedianY` down (so about two pitches by one).
+   */
+  weavingMedianX: 1,
+  weavingMedianY: 0.5,
+  /**
+   * Weaving mode: one yarn in light and shade. Shade scales a colour's L, a and b alike in
+   * OKLab (all three are cube roots of the light), so the lit and shaded sides of a yarn
+   * share a/L and b/L. Two clusters are merged when those are within `shadeTolerance`...
+   */
+  shadeTolerance: 0.05,
+  /** ...and the darker one's lightness is at least this share of the lighter one's. */
+  shadeRatio: 0.6,
 } as const;
 
 /** The same fixed-seed generator as v1's k-means (mulberry32, seed 1234567). */
@@ -123,6 +145,20 @@ export interface PreparedPicture {
   lightingCorrected: boolean;
   /** Low-frequency light range before correction, relative to the median light. */
   lightRange: number;
+  /** Prepared as a photo of a weaving (see `preparePicture`). Default false. */
+  weaving?: boolean;
+  /** `lab` holds lightness times this (weaving mode: `V2.weavingLightness`). Default 1. */
+  lWeight?: number;
+  /** Weaving mode: the lighting-corrected OKLab before texture removal (true lightness), for display colours. */
+  display?: Float32Array;
+  /** Weaving mode: the threads counted on the source. */
+  threads?: ThreadEstimate;
+}
+
+/** Options for `preparePicture`. */
+export interface PrepareOptions {
+  /** A photo of a weaving: remove the thread texture and weigh lightness down (picture-v3, part B). */
+  weaving?: boolean;
 }
 
 /**
@@ -139,17 +175,35 @@ export interface PreparedPicture {
  *    and shade on each thread without blurring the edge of a shape).
  * 3. Flat pixels: those not on an edge. The palette is fitted to these only,
  *    so the in-between colours along every edge do not take a palette slot.
+ *
+ * Weaving mode adds, before step 2, texture removal: the row pitch is measured on the
+ * photo (`estimateThreads`) and a separable median (`V2.weavingMedianX` pitches either
+ * side across, `V2.weavingMedianY` down) turns each yarn bump into one flat patch. After
+ * step 2 lightness is scaled by `V2.weavingLightness`, so clusters split on colour more
+ * than on light and shade. Display colours come from the photo before texture removal.
  */
-export function preparePicture(px: Float32Array, W: number, H: number): PreparedPicture {
+export function preparePicture(px: Float32Array, W: number, H: number, opts: PrepareOptions = {}): PreparedPicture {
   const n = W * H;
   if (px.length < n * 3) throw new RangeError(`preparePicture: expected ${n * 3} channel values, got ${px.length}`);
   const { lab: corrected, lightingCorrected, lightRange } = correctLighting(px, W, H);
   const rawL = new Float32Array(n);
   for (let i = 0; i < n; i++) rawL[i] = corrected[i * 3];
   let lab = corrected;
+  let threads: ThreadEstimate | undefined;
+  if (opts.weaving) {
+    threads = estimateThreads(px, W, H);
+    // The rows of the most regular part (the whole picture may hold a fringe and a room too).
+    // Without one, assume about 40 rows down the picture; never more than a twentieth of it.
+    const best = strongestRepeats(px, W, H);
+    const pitch = M.min(H / 20, best && best.y.strength >= THREADS.minConfidence ? best.y.period : (threads.pitchY ?? H / 40));
+    lab = medianSeparable(corrected, W, H, pitch * V2.weavingMedianX, pitch * V2.weavingMedianY);
+  }
   for (let i = 0; i < V2.medianPasses; i++) lab = median3(lab, W, H);
   for (let i = 0; i < V2.bilateralPasses; i++) lab = bilateral(lab, W, H, V2.bilateralRadius, V2.bilateralSigma);
-  return { W, H, lab, rawL, flat: flatPixels(lab, W, H), lightingCorrected, lightRange };
+  if (!opts.weaving) return { W, H, lab, rawL, flat: flatPixels(lab, W, H), lightingCorrected, lightRange };
+  const lWeight = V2.weavingLightness;
+  for (let i = 0; i < n; i++) lab[i * 3] *= lWeight;
+  return { W, H, lab, rawL, flat: flatPixels(lab, W, H), lightingCorrected, lightRange, weaving: true, lWeight, display: corrected, threads };
 }
 
 /** 1 where the colour changes by less than `V2.flatGradient` (ΔE_OK) across the pixel in both directions. */
@@ -380,22 +434,6 @@ export interface PictureModel {
   labels?: Uint8Array;
 }
 
-function nearest(lab: Px, o: number, C: Float32Array, K: number): number {
-  let best = 0;
-  let bd = 1e30;
-  for (let k = 0; k < K; k++) {
-    const a = lab[o] - C[k * 3];
-    const b = lab[o + 1] - C[k * 3 + 1];
-    const c = lab[o + 2] - C[k * 3 + 2];
-    const d = a * a + b * b + c * c;
-    if (d < bd) {
-      bd = d;
-      best = k;
-    }
-  }
-  return best;
-}
-
 /**
  * The palette colour for one pixel. Usually the nearest; but a pixel that is
  * much better explained as a blend of two palette colours (the soft edge of a
@@ -606,7 +644,8 @@ export function fitPalette(prepared: PreparedPicture, k: number): PictureModel {
   const useFlat = flatCount >= n * 0.1;
   for (let i = 0; i < n; i++) usable[i] = useFlat ? prepared.flat[i] : 1;
 
-  const fit = fitOnce(prepared.lab, usable, n, K0, rnd);
+  const shade: ShadeRule | null = prepared.weaving ? { lWeight: prepared.lWeight ?? 1, tolerance: V2.shadeTolerance, ratio: V2.shadeRatio } : null;
+  const fit = fitOnce(prepared.lab, usable, n, K0, rnd, shade);
   const { cent, K, counts } = fit;
   let dominant = 0;
   for (let c = 1; c < K; c++) if (counts[c] > counts[dominant]) dominant = c;
@@ -622,8 +661,38 @@ export function fitPalette(prepared: PreparedPicture, k: number): PictureModel {
   };
 }
 
+/** Weaving mode: when two clusters are one yarn in light and shade (see `V2.shadeTolerance`). */
+interface ShadeRule {
+  /** Lightness in the clustered space is true lightness times this. */
+  lWeight: number;
+  tolerance: number;
+  ratio: number;
+}
+
+/**
+ * How far apart two centroids' chromaticities (a/L, b/L) are, or Infinity when their
+ * lightness differs too much to be one yarn in light and shade.
+ */
+function shadeDistance(C: Float32Array, i: number, j: number, rule: ShadeRule): number {
+  const Li = C[i * 3] / rule.lWeight;
+  const Lj = C[j * 3] / rule.lWeight;
+  const lo = M.min(Li, Lj);
+  const hi = M.max(Li, Lj);
+  if (!(lo > 0.05) || lo / hi < rule.ratio) return Infinity;
+  const da = C[i * 3 + 1] / Li - C[j * 3 + 1] / Lj;
+  const db = C[i * 3 + 2] / Li - C[j * 3 + 2] / Lj;
+  return M.sqrt(da * da + db * db);
+}
+
 /** Steps 1 to 3 of `fitPalette` on the usable pixels. */
-function fitOnce(lab: Float32Array, usable: Uint8Array, n: number, K0: number, rnd: () => number): { cent: Float32Array; K: number; counts: Uint32Array } {
+function fitOnce(
+  lab: Float32Array,
+  usable: Uint8Array,
+  n: number,
+  K0: number,
+  rnd: () => number,
+  shade: ShadeRule | null,
+): { cent: Float32Array; K: number; counts: Uint32Array } {
   let size = 0;
   for (let i = 0; i < n; i++) size += usable[i];
   const pool = new Int32Array(size);
@@ -644,12 +713,12 @@ function fitOnce(lab: Float32Array, usable: Uint8Array, n: number, K0: number, r
   let fitCost = 0;
   for (let start = 0; start < V2.fitStarts; start++) {
     const first = kmeansOklab(pts, m, K0, rnd);
-    let cand = mergeClose(pts, m, first.C, K0, first.counts);
+    let cand = mergeClose(pts, m, first.C, K0, first.counts, shade);
     for (let round = 0; round < 3 && cand.K < K0; round++) {
       const seeded = addSeeds(pts, m, cand.cent, cand.K, K0 - cand.K, rnd);
       const L2 = new Uint8Array(m);
       const counts = lloyd(pts, m, seeded, K0, V2.kmeansIterations, L2);
-      const next = mergeClose(pts, m, seeded, K0, counts);
+      const next = mergeClose(pts, m, seeded, K0, counts, shade);
       if (next.K <= cand.K) break;
       cand = next;
     }
@@ -660,7 +729,7 @@ function fitOnce(lab: Float32Array, usable: Uint8Array, n: number, K0: number, r
     }
     if (fit.K === K0) break;
   }
-  return trade(pts, m, fit as { cent: Float32Array; K: number; counts: Uint32Array }, K0);
+  return trade(pts, m, fit as { cent: Float32Array; K: number; counts: Uint32Array }, K0, shade);
 }
 
 /** Squared distance from point i to its nearest centroid. */
@@ -696,6 +765,7 @@ function trade(
   m: number,
   fit: { cent: Float32Array; K: number; counts: Uint32Array },
   K0: number,
+  shade: ShadeRule | null,
 ): { cent: Float32Array; K: number; counts: Uint32Array } {
   let cur = fit;
   for (let round = 0; round < K0; round++) {
@@ -746,7 +816,7 @@ function trade(
     next.set(pts.subarray(seed * 3, seed * 3 + 3), (cur.K - 1) * 3);
     const L = new Uint8Array(m);
     const counts = lloyd(pts, m, next, cur.K, V2.kmeansIterations, L);
-    const cand = mergeClose(pts, m, next, cur.K, counts);
+    const cand = mergeClose(pts, m, next, cur.K, counts, shade);
     if (cand.K < cur.K || farPoints(pts, m, cand.cent, cand.K).length >= far.length) break;
     cur = cand;
   }
@@ -772,8 +842,19 @@ function fitError(pts: Px, m: number, C: Float32Array, K: number): number {
   return n ? sum / n : 0;
 }
 
-/** Merges the closest pair of clusters while any pair is within `V2.mergeDistance`, re-assigning after each merge. */
-function mergeClose(pts: Px, m: number, C: Float32Array, K0: number, counts0: Uint32Array): { cent: Float32Array; K: number; counts: Uint32Array } {
+/**
+ * Merges the closest pair of clusters while any pair is within `V2.mergeDistance`, re-assigning
+ * after each merge. With a shade rule (weaving mode), then also any pair that is one yarn in
+ * light and shade, closest chromaticity first.
+ */
+function mergeClose(
+  pts: Px,
+  m: number,
+  C: Float32Array,
+  K0: number,
+  counts0: Uint32Array,
+  shade: ShadeRule | null = null,
+): { cent: Float32Array; K: number; counts: Uint32Array } {
   let { cent, K, counts } = dropEmpty(C, K0, counts0);
   for (;;) {
     let bi = -1;
@@ -789,6 +870,19 @@ function mergeClose(pts: Px, m: number, C: Float32Array, K0: number, counts0: Ui
           bd = d;
           bi = i;
           bj = j;
+        }
+      }
+    }
+    if (bi < 0 && shade) {
+      let best = shade.tolerance;
+      for (let i = 0; i < K; i++) {
+        for (let j = i + 1; j < K; j++) {
+          const d = shadeDistance(cent, i, j, shade);
+          if (d < best) {
+            best = d;
+            bi = i;
+            bj = j;
+          }
         }
       }
     }
@@ -853,14 +947,20 @@ function dropEmpty(cent: Float32Array, K: number, counts: Uint32Array): { cent: 
  * pixels in the lighter half of the cluster, so a raised stitch's shaded side does
  * not darken its yarn colour. Falls back to the centroid for a cluster with no flat
  * pixels. Cached on the model; clustering and assignment still use the centroids.
+ * In weaving mode the pixels are read from the photo before texture removal (the lit
+ * tops of the yarn), in true lightness.
  */
 export function displayColors(model: PictureModel): Float32Array {
   if (model.display) return model.display;
-  const { lab, flat, W, H } = model.prepared;
+  const { flat, W, H } = model.prepared;
+  // Weaving mode: the photo before texture removal, in true lightness.
+  const lab = model.prepared.display ?? model.prepared.lab;
   const n = W * H;
   const labels = sourceLabels(model);
   const K = model.K;
   const out = Float32Array.from(model.centroids.subarray(0, K * 3));
+  const lw = model.prepared.lWeight ?? 1;
+  for (let c = 0; c < K; c++) out[c * 3] /= lw;
   const sizes = new Uint32Array(K);
   for (let i = 0; i < n; i++) if (flat[i]) sizes[labels[i]]++;
   for (let c = 0; c < K; c++) {
@@ -998,7 +1098,8 @@ export function quantizeV2(
   H: number,
   k: number,
   tidy: boolean,
+  opts: PrepareOptions = {},
 ): PictureGrid & { lightingCorrected: boolean; mergedColors: number } {
-  const model = fitPalette(preparePicture(px, sw, sh), k);
+  const model = fitPalette(preparePicture(px, sw, sh, opts), k);
   return { ...gridFromModel(model, W, H, tidy), lightingCorrected: model.prepared.lightingCorrected, mergedColors: model.mergedColors };
 }

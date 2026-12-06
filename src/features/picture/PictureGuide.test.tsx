@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import type { PaletteColor, PictureAnalysis } from '@/engine';
-import type { BuildPictureParams, BuiltPicture } from '@/media';
+import type { BuildPictureParams, BuiltPicture, SuggestedCrop } from '@/media';
 import { resetStoresForTests, useProjects, useSettings, type NewPicture, type PictureProject } from '@/store';
 
 import { pictureCopy } from './copy';
@@ -23,6 +23,7 @@ jest.mock('@/media', () => {
     buildPicture: jest.fn(),
     pickPicture: jest.fn(),
     importPictureFile: jest.fn(),
+    suggestWeavingCrop: jest.fn(),
     thumbnailSource: jest.fn((uri: string) => Promise.resolve(`thumb:${uri}`)),
   };
 });
@@ -42,6 +43,7 @@ jest.mock('@/platform', () => ({
 const media = require('@/media') as {
   buildPicture: jest.Mock<Promise<BuiltPicture>, [BuildPictureParams]>;
   pickPicture: jest.Mock;
+  suggestWeavingCrop: jest.Mock<Promise<SuggestedCrop>, [string, number, number]>;
   PictureError: new (code: string) => Error;
 };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -64,6 +66,9 @@ function fixture(H: number): BuiltPicture {
 }
 
 const hidden = { includeHiddenElements: true };
+
+const NO_THREADS = { warps: null, rows: null, rowsPerWarp: null, rowsPerWarpRaw: null, pitchX: null, pitchY: null, confidence: 0 };
+const NO_SUGGESTION: SuggestedCrop = { crop: null, confidence: 0, threads: NO_THREADS };
 
 function project(id: string): PictureProject {
   return useProjects.getState().projects[id] as PictureProject;
@@ -90,6 +95,8 @@ beforeEach(async () => {
   media.buildPicture.mockReset();
   media.buildPicture.mockImplementation((p) => Promise.resolve(fixture(p.rows || 4)));
   media.pickPicture.mockReset();
+  media.suggestWeavingCrop.mockReset();
+  media.suggestWeavingCrop.mockResolvedValue(NO_SUGGESTION);
   router.replace.mockClear();
 });
 
@@ -125,7 +132,7 @@ describe('PictureGuide', () => {
     expect(project(id)).toMatchObject({ imageUri: 'pic://new', imageW: 240, imageH: 300, rows: 0, row: 1, crop: null, algo: 2 });
     await settle();
     expect(media.buildPicture).toHaveBeenCalledTimes(1);
-    expect(media.buildPicture).toHaveBeenLastCalledWith({ imageUri: 'pic://new', imageW: 240, imageH: 300, warps: 24, rows: 0, k: 4, tidy: true, algo: 2, crop: null });
+    expect(media.buildPicture).toHaveBeenLastCalledWith({ imageUri: 'pic://new', imageW: 240, imageH: 300, warps: 24, rows: 0, k: 4, tidy: true, algo: 2, crop: null, rowsPerWarp: 1.5, source: 'picture' });
     expect(screen.getByText(pictureCopy.size(4, 4, 2))).toBeTruthy();
     expect(screen.getByText('10 squares')).toBeTruthy();
     expect(screen.getByTestId('picture-next')).not.toBeDisabled();
@@ -444,5 +451,121 @@ describe('PictureGuide: picture matching v2', () => {
     await fireEvent.press(screen.getByTestId('picture-crop-open'));
     await fireEvent.press(screen.getByText(pictureCopy.cropWhole));
     expect(project(id).crop).toBeNull();
+  });
+});
+
+describe('PictureGuide: picture v3', () => {
+  const v2 = (extra: Partial<NewPicture> = {}) => seed({ algo: 2, ...extra });
+  const SUGGESTED = { x: 0.2, y: 0.25, w: 0.5, h: 0.4 };
+  const counted = { warps: 30, rows: 50, rowsPerWarp: 2, rowsPerWarpRaw: 1.9, pitchX: 16, pitchY: 4, confidence: 0.4 };
+
+  it('row density: new projects start at 1.5; changing it rebuilds with the new density and keeps the row', async () => {
+    const id = v2();
+    expect(project(id).rowsPerWarp).toBe(1.5);
+    await act(async () => useProjects.getState().setRow(id, 3));
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ rowsPerWarp: 1.5 }));
+    await fireEvent.press(screen.getByLabelText(pictureCopy.densityPackedLabel));
+    expect(project(id).rowsPerWarp).toBe(2);
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ rowsPerWarp: 2 }));
+    expect(project(id).row).toBe(3);
+    expect(screen.getByText(pictureCopy.densityHint)).toBeTruthy();
+  });
+
+  it('the crop step stores "This is a photo of a weaving"', async () => {
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    await fireEvent.press(screen.getByTestId('picture-crop-open'));
+    expect(screen.getByText(pictureCopy.weavingHint)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('picture-weaving-toggle'));
+    await fireEvent.press(screen.getByText(pictureCopy.cropWhole));
+    expect(project(id)).toMatchObject({ crop: null, source: 'weaving' });
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'weaving' }));
+  });
+
+  it('offers weaving mode when the picture looks woven, but never turns it on by itself', async () => {
+    media.suggestWeavingCrop.mockResolvedValue({ crop: SUGGESTED, confidence: 0.4, threads: counted });
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    await fireEvent.press(screen.getByTestId('picture-crop-open'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(media.suggestWeavingCrop).toHaveBeenCalledWith('pic://1', 240, 300);
+    expect(screen.getByText(pictureCopy.weavingOffer)).toBeTruthy();
+    // Answered without accepting: still a picture, and the box was not moved.
+    await fireEvent.press(screen.getByText(pictureCopy.cropArea));
+    expect(project(id)).toMatchObject({ source: 'picture', crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } });
+  });
+
+  it('accepting the offer frames the woven area as the starting crop', async () => {
+    media.suggestWeavingCrop.mockResolvedValue({ crop: SUGGESTED, confidence: 0.4, threads: counted });
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    await fireEvent.press(screen.getByTestId('picture-crop-open'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await fireEvent.press(screen.getByTestId('picture-weaving-offer-use'));
+    expect(screen.queryByTestId('picture-weaving-offer')).toBeNull();
+    expect(screen.getByText(pictureCopy.weavingFramed)).toBeTruthy();
+    await fireEvent.press(screen.getByText(pictureCopy.cropArea));
+    expect(project(id)).toMatchObject({ source: 'weaving', crop: SUGGESTED });
+  });
+
+  it('no offer when the picture does not look woven', async () => {
+    media.suggestWeavingCrop.mockResolvedValue({ crop: null, confidence: 0.02, threads: NO_THREADS });
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    await fireEvent.press(screen.getByTestId('picture-crop-open'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('picture-weaving-offer')).toBeNull();
+  });
+
+  it('"This looks like about N warps and M rows": "Use these" sets warps, rows and row density', async () => {
+    media.buildPicture.mockImplementation((p) => Promise.resolve({ ...fixture(p.rows || 4), threads: counted }));
+    const id = v2({ source: 'weaving' });
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(screen.getByTestId('picture-threads-line')).toHaveTextContent(pictureCopy.threadsLine(30, 50));
+    expect(screen.getByText(pictureCopy.threadsNote)).toBeTruthy();
+    // Only offered: nothing has changed yet.
+    expect(project(id)).toMatchObject({ warps: 24, rows: 0, rowsPerWarp: 1.5 });
+    await fireEvent.press(screen.getByText(pictureCopy.useThreads));
+    expect(project(id)).toMatchObject({ warps: 30, rows: 50, rowsPerWarp: 2 });
+    await settle();
+    expect(media.buildPicture).toHaveBeenLastCalledWith(expect.objectContaining({ warps: 30, rows: 50, rowsPerWarp: 2 }));
+    expect(screen.queryByTestId('picture-threads')).toBeNull();
+  });
+
+  it('"Keep mine" leaves the project as it is and hides the offer', async () => {
+    media.buildPicture.mockImplementation((p) => Promise.resolve({ ...fixture(p.rows || 4), threads: counted }));
+    const id = v2({ source: 'weaving' });
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    await fireEvent.press(screen.getByText(pictureCopy.keepMine));
+    expect(screen.queryByTestId('picture-threads')).toBeNull();
+    expect(project(id)).toMatchObject({ warps: 24, rows: 0, rowsPerWarp: 1.5 });
+  });
+
+  it('shows no count in picture mode, or when the count is unsure', async () => {
+    media.buildPicture.mockImplementation((p) => Promise.resolve({ ...fixture(p.rows || 4), threads: counted }));
+    const id = v2();
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(screen.queryByTestId('picture-threads')).toBeNull();
+    media.buildPicture.mockImplementation((p) => Promise.resolve({ ...fixture(p.rows || 4), threads: NO_THREADS }));
+    await act(async () => useProjects.getState().updatePicture(id, { source: 'weaving' }));
+    await settle();
+    expect(screen.queryByTestId('picture-threads')).toBeNull();
   });
 });

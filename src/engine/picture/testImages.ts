@@ -134,6 +134,125 @@ export function wovenPhoto(W = 960, H = 1280): TestImage {
   return { W, H, px };
 }
 
+/** Colours of the synthetic weaving (picture-v3 tests): yarns like the owner's second photo. */
+export const WEFT = {
+  orange: [205, 118, 80],
+  green: [98, 140, 76],
+  cream: [234, 222, 200],
+  /** The warp, showing between bumps. */
+  warp: [92, 104, 60],
+  background: [120, 96, 80],
+  fringe: [176, 136, 100],
+} as const;
+
+export interface WovenTextureOptions {
+  /** Picture size. */
+  W?: number;
+  H?: number;
+  /** The woven panel, as fractions of the picture (the rest is background and fringe). */
+  panel?: CropRect;
+  /** Warps across the panel. */
+  warps?: number;
+  /** Rows in the width of one warp. */
+  rowsPerWarp?: number;
+  /** A fringe of strands below the panel. */
+  fringe?: boolean;
+}
+
+/**
+ * A photo of a weft-faced weaving, imitated (picture-v3 tests):
+ * - plain weave packed down: in each row the weft makes a bump (an oval one warp wide)
+ *   over every other warp, and the next row's bumps sit over the warps between (a brick
+ *   pattern); each bump is lit on top and shaded below and towards its rim, with shadow
+ *   between bumps (the warp shows there in the top band only: weft-faced weaving covers
+ *   the warp);
+ * - an orange field with a green block in the middle and a cream row near the top;
+ * - light falling off from the top left (about 1.15x to 0.85x);
+ * - outside the panel, a plain background (mottled), and optionally a fringe of
+ *   strands hanging straight down below it.
+ */
+export function wovenTexture(opts: WovenTextureOptions = {}): TestImage {
+  const W = opts.W ?? 600;
+  const H = opts.H ?? 800;
+  const panel = opts.panel ?? { x: 0, y: 0, w: 1, h: 1 };
+  const warps = opts.warps ?? 24;
+  const rpw = opts.rowsPerWarp ?? 1.5;
+  const px = new Float32Array(W * H * 3);
+  const rnd = lcg(20261206);
+  const x0 = panel.x * W;
+  const y0 = panel.y * H;
+  const pw = panel.w * W;
+  const ph = panel.h * H;
+  const p = pw / warps;
+  const q = p / rpw;
+  const rows = M.floor(ph / q);
+  const jitter = new Float32Array(4096).map(() => 0.9 + rnd() * 0.2);
+  const colourAt = (u: number, v: number): readonly number[] => {
+    // u, v: 0..1 inside the panel.
+    if (v > 0.06 && v < 0.06 + 1.2 / rows) return WEFT.cream;
+    if (u > 0.3 && u < 0.7 && v > 0.3 && v < 0.85) return WEFT.green;
+    return WEFT.orange;
+  };
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const light = 1.15 - 0.3 * (0.5 * (x / W) + 0.5 * (y / H));
+      const noise = (rnd() - 0.5) * 8;
+      const o = (y * W + x) * 3;
+      let c: readonly number[];
+      let shade: number;
+      const inPanel = x >= x0 && x < x0 + pw && y >= y0 && y < y0 + ph;
+      if (inPanel) {
+        // Bumps are ovals one warp wide and about 1.6 rows tall, over every other warp, the
+        // next row's over the warps between: each oval nestles into the row below.
+        const ry = (y - y0) / q;
+        const ux = (x - x0) / p;
+        let best = Infinity;
+        let bu = 0;
+        let bv = 0;
+        let fy = 0;
+        let id = 0;
+        for (let r = M.floor(ry) - 1; r <= M.floor(ry) + 1; r++) {
+          const shift = ((r % 2) + 2) % 2;
+          const k = M.round((ux - shift - 0.5) / 2);
+          for (let kk = k - 1; kk <= k + 1; kk++) {
+            const cx = kk * 2 + shift + 0.5;
+            const dx = (ux - cx) / 0.62;
+            const dy = (ry - (r + 0.5)) / 0.85;
+            const d = dx * dx + dy * dy;
+            if (d < best) {
+              best = d;
+              bu = cx / warps;
+              bv = (r + 0.5) / rows;
+              fy = dy;
+              id = r * 131 + kk * 7;
+            }
+          }
+        }
+        if (best <= 1) {
+          c = colourAt(M.min(1, M.max(0, bu)), M.min(1, M.max(0, bv)));
+          // Lit on top, shaded below and towards the rim.
+          shade = (0.95 - 0.3 * fy - 0.25 * best) * jitter[id & 4095];
+        } else {
+          // Between ovals: shadow, and the warp showing in the top band.
+          c = bv < 0.2 ? WEFT.warp : colourAt(M.min(1, M.max(0, bu)), M.min(1, M.max(0, bv)));
+          shade = bv < 0.2 ? 0.85 : 0.5;
+        }
+      } else if (opts.fringe && y >= y0 + ph && x >= x0 && x < x0 + pw) {
+        // Strands straight down, about a warp apart, with their own twist shading.
+        const sx = (x - x0) / p;
+        const f = sx - M.floor(sx);
+        c = f < 0.75 ? WEFT.fringe : WEFT.background;
+        shade = f < 0.75 ? 0.75 + 0.3 * M.sin(M.PI * (f / 0.75)) : 0.7;
+      } else {
+        c = WEFT.background;
+        shade = 0.9 + 0.1 * M.sin(x / 37) * M.cos(y / 53);
+      }
+      for (let ch = 0; ch < 3; ch++) px[o + ch] = clamp255(c[ch] * shade * light + noise);
+    }
+  }
+  return { W, H, px };
+}
+
 /** Two flat shapes in colours very close together (ΔE_OK about 0.08): a disc on a field. */
 export function lowContrast(W = 480, H = 480): TestImage {
   const px = new Float32Array(W * H * 3);

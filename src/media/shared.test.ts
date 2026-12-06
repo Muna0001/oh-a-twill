@@ -1,8 +1,12 @@
+import { resampleArea } from '@/engine/picture';
+import { wovenTexture } from '@/engine/picture/testImages';
 import { copy, messageFor } from './copy';
 import { guarded, isImageType, PictureError, toPictureError } from './errors';
 import {
   base64ToBytes,
   createBuilder,
+  createCropSuggester,
+  SUGGEST_SIDE,
   createSampler,
   fitWithin,
   LruCache,
@@ -134,6 +138,14 @@ describe('resolveRows', () => {
     expect(resolveRows({ warps: 24, imageW: 1000, imageH: 10, rows: 0 })).toEqual({ H: 4, autoH: 4 });
   });
 
+  it('auto rows follow the row density, on the cropped shape', () => {
+    expect(resolveRows({ warps: 24, imageW: 320, imageH: 240, rows: 0, rowsPerWarp: 1.5 })).toEqual({ H: 27, autoH: 27 });
+    expect(resolveRows({ warps: 24, imageW: 320, imageH: 240, rows: 0, rowsPerWarp: 2 })).toEqual({ H: 36, autoH: 36 });
+    expect(resolveRows({ warps: 24, imageW: 320, imageH: 240, rows: 30, rowsPerWarp: 2 })).toEqual({ H: 30, autoH: 36 });
+    // A crop half as wide as it is tall, at 1.5: 24 x 2 x 1.5.
+    expect(resolveRows({ warps: 24, imageW: 200, imageH: 200, rows: 0, rowsPerWarp: 1.5, crop: { x: 0, y: 0, w: 0.5, h: 1 } }).H).toBe(72);
+  });
+
   it('clamps to the row limits', () => {
     expect(resolveRows({ warps: 120, imageW: 10, imageH: 1000, rows: 0 })).toEqual({ H: 400, autoH: 400 });
     expect(resolveRows({ warps: 24, imageW: 100, imageH: 100, rows: 999 }).H).toBe(400);
@@ -190,5 +202,47 @@ describe('base64 and data URLs', () => {
     expect(code('data:image/svg+xml,<svg/>')).toBe('unreadable');
     expect(code('https://example.com/a.png')).toBe('unreadable');
     expect(code('data:image/png;base64,!!!!')).toBe('unreadable');
+  });
+});
+
+describe('picture v3: weaving mode and the suggested crop', () => {
+  // A weft-faced weaving filling a 360 x 480 picture, sampled with the crop applied.
+  const woven = wovenTexture({ W: 360, H: 480, warps: 18, rowsPerWarp: 1.5 });
+  const read = async (_uri: string, W: number, H: number, crop?: { x: number; y: number; w: number; h: number } | null) => {
+    const c = crop ?? { x: 0, y: 0, w: 1, h: 1 };
+    const x0 = Math.round(c.x * woven.W);
+    const y0 = Math.round(c.y * woven.H);
+    const cw = Math.round(c.w * woven.W);
+    const ch = Math.round(c.h * woven.H);
+    const cut = new Float32Array(cw * ch * 3);
+    for (let y = 0; y < ch; y++) cut.set(woven.px.subarray(((y0 + y) * woven.W + x0) * 3, ((y0 + y) * woven.W + x0 + cw) * 3), y * cw * 3);
+    return resampleArea(cut, cw, ch, W, H);
+  };
+
+  it('the builder counts the threads in weaving mode only', async () => {
+    const build = createBuilder(read, read);
+    const base = { imageUri: 'idb:w', imageW: 360, imageH: 480, warps: 18, rows: 0, k: 3, tidy: true, algo: 2 as const, rowsPerWarp: 1.5 };
+    const weaving = await build({ ...base, source: 'weaving' });
+    expect(Math.abs(weaving.threads!.warps! - 18)).toBeLessThanOrEqual(1);
+    expect(weaving.threads!.rowsPerWarp).toBe(1.5);
+    expect(weaving.analysis!.reasons.map((r) => r.code)).not.toContain('textured-photo');
+    const picture = await build({ ...base, source: 'picture' });
+    expect(picture.threads).toBeUndefined();
+  });
+
+  it('suggests a crop from the whole picture at the suggestion size, once per picture', async () => {
+    const sizes: string[] = [];
+    const suggest = createCropSuggester(async (uri, W, H, crop) => {
+      sizes.push(`${W}x${H}`);
+      return read(uri, W, H, crop);
+    });
+    const a = await suggest('idb:w', 360, 480);
+    const b = await suggest('idb:w', 360, 480);
+    expect(b).toBe(a);
+    expect(sizes).toEqual(['360x480']); // never scaled up past the picture
+    expect(a.confidence).toBeGreaterThan(0.15);
+    await suggest('idb:big', 1200, 1600).catch(() => {});
+    expect(sizes[1]).toBe(`${(SUGGEST_SIDE * 3) / 4}x${SUGGEST_SIDE}`);
+    await expect(suggest('', 10, 10)).rejects.toMatchObject({ code: 'unreadable' });
   });
 });

@@ -42,7 +42,11 @@ export function boxAverage(rgba: Uint8Array | Uint8ClampedArray, srcW: number, s
   return px;
 }
 
-/** Rows that keep the picture's shape at this warp count. Never fewer than 4. */
-export function autoRows(warps: number, imgW: number, imgH: number): number {
-  return Math.max(4, Math.round((warps * imgH) / imgW));
+/**
+ * Rows that keep the picture's shape at this warp count, with `rowsPerWarp` rows in the
+ * width of one warp (1 = square cells; weft-faced weaving packs 1.5 to 2). Never fewer than 4.
+ */
+export function autoRows(warps: number, imgW: number, imgH: number, rowsPerWarp = 1): number {
+  const rpw = Number.isFinite(rowsPerWarp) && rowsPerWarp > 0 ? rowsPerWarp : 1;
+  return Math.max(4, Math.round((warps * imgH * rpw) / imgW));
 }
