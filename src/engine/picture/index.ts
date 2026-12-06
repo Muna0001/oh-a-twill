@@ -12,3 +12,19 @@ export { estimateThreads, periodicityMap, snapDensity, strongestRepeats, suggest
 export type { Repeat, ThreadEstimate, WeavingCrop } from './threads';
 export { analyzePicture, ANALYSIS, backgroundTexture, fidelity, idealLabels, levelFor, paletteContrast, scoreAt } from './analyze';
 export type { AnalysisLevel, AnalysisReason, AnalysisReasonCode, AnalyzeOptions, PictureAnalysis } from './analyze';
+export {
+  analyzeRepeat,
+  cleanMotif,
+  findRepeat,
+  foldLabels,
+  REPEAT,
+  repeatCells,
+  repeatGrid,
+  repeatIdeal,
+  repeatOf,
+  repeatRowsFor,
+  repeatSummary,
+  repeatWarpSuggestions,
+  tidyTile,
+} from './repeat';
+export type { Motif, RepeatGrid, RepeatKind, RepeatLattice, RepeatModel, RepeatSummary, RepeatWarps, Symmetries } from './repeat';

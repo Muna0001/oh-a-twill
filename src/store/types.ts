@@ -65,10 +65,19 @@ export interface PictureProject extends ProjectBase {
    * thread texture). Contract change authorised by the picture-v3 brief, part B.
    */
   source: PictureSource;
+  /**
+   * Weaving mode: when the photo shows a repeating pattern, weave every repeat the same
+   * ('auto', the default for new projects) or read each cell on its own as before ('off').
+   * Contract change authorised by the picture-v4 brief, part D.
+   */
+  repeat: PictureRepeat;
 }
 
 /** See `PictureProject.source`. */
 export type PictureSource = 'picture' | 'weaving';
+
+/** See `PictureProject.repeat`. */
+export type PictureRepeat = 'auto' | 'off';
 
 export type Project = PatternProject | PictureProject;
 

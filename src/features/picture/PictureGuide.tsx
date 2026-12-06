@@ -102,7 +102,8 @@ function Guide({ project }: { project: PictureProject }) {
 
   const analysis = pic?.analysis ?? null;
   // "This looks like about N warps and M rows" (picture v3): weaving mode only, once per
-  // picture and crop, and not when the project already has those numbers.
+  // picture and crop, and not when the project already has those numbers. Not while every
+  // repeat is woven the same (picture v4): it counts floats, which contradicts the repeat chips.
   const [threadsDismissed, setThreadsDismissed] = useState<string | null>(null);
   const c = project.crop;
   const threadsKey = `${project.imageUri}|${c ? `${c.x},${c.y},${c.w},${c.h}` : 'all'}`;
@@ -115,6 +116,7 @@ function Guide({ project }: { project: PictureProject }) {
     est.warps !== null &&
     est.rows !== null &&
     threadsDismissed !== threadsKey &&
+    !pic?.repeat?.on &&
     !(est.warps === project.warps && est.rows === pic?.H);
   // A poor picture's row guide waits behind "Weave it anyway" (remembered on the project).
   const guideHidden = analysis?.level === 'poor' && !project.weaveAnyway;
@@ -282,6 +284,8 @@ function Guide({ project }: { project: PictureProject }) {
           onCrop={() => setCropping('edit')}
           onFewerColors={() => update({ k: Math.max(LIMITS.colors.min, project.k - 1) })}
           onWeaveAnyway={guideHidden ? () => update({ weaveAnyway: true }) : undefined}
+          repeat={project.source === 'weaving' ? pic.repeat : null}
+          onRepeat={(on) => update({ repeat: on ? 'auto' : 'off' })}
         />
       ) : null}
 

@@ -1,5 +1,5 @@
 import { resampleArea } from '@/engine/picture';
-import { wovenTexture } from '@/engine/picture/testImages';
+import { floatLattice, wovenTexture, type TestImage } from '@/engine/picture/testImages';
 import { copy, messageFor } from './copy';
 import { guarded, isImageType, PictureError, toPictureError } from './errors';
 import {
@@ -244,5 +244,42 @@ describe('picture v3: weaving mode and the suggested crop', () => {
     await suggest('idb:big', 1200, 1600).catch(() => {});
     expect(sizes[1]).toBe(`${(SUGGEST_SIDE * 3) / 4}x${SUGGEST_SIDE}`);
     await expect(suggest('', 10, 10)).rejects.toMatchObject({ code: 'unreadable' });
+  });
+});
+
+describe('picture v4: repeating patterns', () => {
+  /** A reader for a whole test image (no crop). */
+  const reader = (img: TestImage) => async (_uri: string, W: number, H: number) => resampleArea(img.px, img.W, img.H, W, H);
+  const base = { imageUri: 'idb:r', rows: 0, k: 4, tidy: true, algo: 2 as const, rowsPerWarp: 1.5, source: 'weaving' as const };
+
+  it('weaves every repeat the same when a repeat is found and the project says auto', async () => {
+    const cloth = floatLattice();
+    const build = createBuilder(reader(cloth), reader(cloth));
+    const p = { ...base, imageW: cloth.W, imageH: cloth.H, warps: 24 };
+    const on = await build({ ...p, repeat: 'auto' });
+    expect(on.repeat).toMatchObject({ on: true, kind: 'centred', cells: 12, whole: true });
+    expect(on.repeat!.symmetry.mirrorX).toBe(true);
+    expect(on.repeat!.suggestions[0]).toEqual({ warps: 24, repeats: 2, cells: 12 });
+    expect(on.palette).toHaveLength(2);
+    for (let y = 0; y < on.H; y++) for (let x = 0; x + 12 < on.W; x++) expect(on.grid[y * on.W + x + 12]).toBe(on.grid[y * on.W + x]);
+    // Off: the v3 grid, each cell on its own; the repeat is still reported, for the switch.
+    const off = await build({ ...p, repeat: 'off' });
+    expect(off.repeat).toMatchObject({ on: false, cells: 12 });
+    expect(Array.from(off.grid)).not.toEqual(Array.from(on.grid));
+    const v3 = await build(p);
+    expect(Array.from(v3.grid)).toEqual(Array.from(off.grid));
+    // A plain picture never looks for one.
+    expect((await build({ ...p, source: 'picture', repeat: 'auto' })).repeat).toBeUndefined();
+  });
+
+  it('leaves a picture with no repeat exactly as v3 wove it', async () => {
+    const woven = wovenTexture({ W: 360, H: 480, warps: 18, rowsPerWarp: 1.5 });
+    const build = createBuilder(reader(woven), reader(woven));
+    const p = { ...base, imageW: 360, imageH: 480, warps: 18 };
+    const auto = await build({ ...p, repeat: 'auto' });
+    const off = await build({ ...p, repeat: 'off' });
+    expect(auto.repeat).toBeNull();
+    expect(auto).toEqual(off);
+    expect(Array.from(auto.grid)).toEqual(Array.from((await build(p)).grid));
   });
 });

@@ -122,6 +122,14 @@ export const pictureCopy = {
   hintLight: 'We evened out the lighting.',
   hintMerged: 'Some colors were almost the same, so we combined them.',
 
+  /* Repeating patterns (picture v4) */
+  repeatFound: (across: string, up: string): string => `We found a repeating pattern: ${across} across, ${up} up.`,
+  repeatSame: 'Every repeat is woven the same.',
+  repeatMirrored: 'The pattern is mirrored, so we made both halves match.',
+  repeatToggle: 'Make every repeat the same',
+  repeatUseWarps: (warps: number, repeats: number, cells: number): string => `Use ${warps} warps (${repeats} repeat${plural(repeats)} of ${cells})`,
+  repeatWarpsLabel: 'Warp counts that weave whole repeats',
+
   /* Better matching offer, for pictures made before v2 */
   offer: 'Better picture matching is available',
   offerTry: 'Try it',

@@ -19,4 +19,4 @@ export {
 export { copy, messageFor } from './copy';
 export { PictureError } from './errors';
 export type { PictureErrorCode } from './errors';
-export type { BuildPictureParams, BuiltPicture, MediaApi, PickedPicture, PickSource, SuggestedCrop } from './types';
+export type { BuildPictureParams, BuiltPicture, BuiltRepeat, MediaApi, PickedPicture, PickSource, SuggestedCrop } from './types';

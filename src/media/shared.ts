@@ -1,10 +1,14 @@
 import {
   analyzePicture,
+  analyzeRepeat,
   autoRows,
   cleanCrop,
   fitPalette,
   preparePicture,
   quantize,
+  repeatGrid,
+  repeatOf,
+  repeatSummary,
   sourceSize,
   suggestWeavingCrop,
   toPictureGrid,
@@ -207,11 +211,23 @@ export function createBuilder(
       }
       const model = await modelFor(p, crop);
       await nextMacrotask();
-      const cells = voteGrid(model, W, H, p.tidy);
       const { w, h } = croppedSize({ ...p, crop });
-      const analysis = analyzePicture(model, { warps: W, rows: H, autoRows: H === autoH, tidy: p.tidy, aspect: w / h, rowsPerWarp: p.rowsPerWarp ?? 1, cells });
+      const opts = { warps: W, rows: H, autoRows: H === autoH, tidy: p.tidy, aspect: w / h, rowsPerWarp: p.rowsPerWarp ?? 1 };
+      if (p.source !== 'weaving') {
+        const cells = voteGrid(model, W, H, p.tidy);
+        return { ...toPictureGrid(model, cells, W, H), autoH, analysis: analyzePicture(model, { ...opts, cells }) };
+      }
       const threads = model.prepared.threads ?? null;
-      return { ...toPictureGrid(model, cells, W, H), autoH, analysis, ...(p.source === 'weaving' ? { threads } : {}) };
+      // A repeating pattern (picture-v4): every repeat woven the same, unless switched off.
+      const rep = repeatOf(model);
+      if (rep && p.repeat === 'auto') {
+        const grid = repeatGrid(rep, W, H);
+        const repeat = { ...repeatSummary(rep, W, H), on: true };
+        return { ...toPictureGrid(model, grid.cells, W, H), autoH, analysis: analyzeRepeat(model, rep, grid, opts), threads, repeat };
+      }
+      const cells = voteGrid(model, W, H, p.tidy);
+      const repeat = rep ? { ...repeatSummary(rep, W, H), on: false } : null;
+      return { ...toPictureGrid(model, cells, W, H), autoH, analysis: analyzePicture(model, { ...opts, cells }), threads, repeat };
     });
   }
 

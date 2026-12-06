@@ -116,14 +116,14 @@ describe('saved state', () => {
     await AsyncStorage.setItem(PROJECTS_KEY, JSON.stringify({ version: 3, state: { projects: { pic, pat }, order: ['pat', 'pic'], lastOpenedId: 'pic' } }));
     await rehydrateStores();
     // v4 → v5 runs too (see pictureV3.test.ts): square cells, a plain picture.
-    expect(picture('pic')).toEqual({ ...pic, algo: 1, crop: null, weaveAnyway: false, rowsPerWarp: 1, source: 'picture' });
+    expect(picture('pic')).toEqual({ ...pic, algo: 1, crop: null, weaveAnyway: false, rowsPerWarp: 1, source: 'picture', repeat: 'off' });
     expect(P().projects.pat).toEqual(pat);
     expect(P().order).toEqual(['pat', 'pic']);
     P().rename('pat', 'Plain 2');
     await flush();
     const saved = JSON.parse((await AsyncStorage.getItem(PROJECTS_KEY))!);
     expect(saved.version).toBe(PROJECTS_VERSION);
-    expect(PROJECTS_VERSION).toBe(5);
+    expect(PROJECTS_VERSION).toBe(6);
     expect(saved.state.projects.pic).toMatchObject({ algo: 1, crop: null });
   });
 

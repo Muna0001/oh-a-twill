@@ -11,7 +11,7 @@ import { setStoreHydrated } from './hydration';
 import { useSettings } from './settings';
 import { isLegacyDefaultColors } from './legacy';
 import { jsonStorage, PROJECTS_KEY } from './storage';
-import type { PatternProject, PictureProject, PictureSource, Project, Twining, TwiningPhase } from './types';
+import type { PatternProject, PictureProject, PictureRepeat, PictureSource, Project, Twining, TwiningPhase } from './types';
 import {
   clampK,
   clampRow,
@@ -27,7 +27,7 @@ import {
   isRecord,
 } from './validate';
 
-export const PROJECTS_VERSION = 5;
+export const PROJECTS_VERSION = 6;
 
 /** Rows per warp for a new picture project (picture-v3 brief, part A). Saved projects keep theirs. */
 export const NEW_ROWS_PER_WARP = 1.5;
@@ -106,6 +106,8 @@ export interface NewPicture {
   rowsPerWarp?: number;
   /** Default 'picture'. */
   source?: PictureSource;
+  /** Default 'auto'. */
+  repeat?: PictureRepeat;
 }
 
 export interface PatternPatch {
@@ -135,6 +137,8 @@ export interface PicturePatch {
   rowsPerWarp?: number;
   /** A new picture goes back to 'picture' unless the same patch says otherwise. */
   source?: PictureSource;
+  /** Weave every repeat the same. A new picture goes back to 'auto' unless the same patch says otherwise. */
+  repeat?: PictureRepeat;
 }
 
 export interface ProjectsState extends ProjectsData {
@@ -222,6 +226,10 @@ function patchCrop(v: unknown, fallback: CropRect | null): CropRect | null {
 
 function cleanSource(v: unknown, fallback: PictureSource): PictureSource {
   return v === 'picture' || v === 'weaving' ? v : fallback;
+}
+
+function cleanRepeat(v: unknown, fallback: PictureRepeat): PictureRepeat {
+  return v === 'auto' || v === 'off' ? v : fallback;
 }
 
 function cleanUri(v: unknown, fallback: string | null): string | null {
@@ -341,6 +349,7 @@ function sanitizeProject(raw: unknown): Project | null {
       weaveAnyway: cleanBool(raw.weaveAnyway, false),
       rowsPerWarp: cleanRowsPerWarp(raw.rowsPerWarp, 1),
       source: cleanSource(raw.source, 'picture'),
+      repeat: cleanRepeat(raw.repeat, 'off'),
     };
   }
   return null;
@@ -383,6 +392,8 @@ export function sanitizeProjects(raw: unknown): ProjectsData {
  * so their grid does not change mid-weave, with no crop.
  * v4 → v5: row density and photos of weavings. Existing picture projects keep square cells
  * (`rowsPerWarp: 1`), so their grid does not change mid-weave, and are plain pictures.
+ * v5 → v6: repeating patterns. Existing picture projects read each cell on their own
+ * (`repeat: 'off'`), so their grid does not change mid-weave.
  */
 export function migrateProjects(persisted: unknown, version: number): ProjectsData {
   const state: Record<string, unknown> = isRecord(persisted) ? { ...persisted } : {};
@@ -421,6 +432,13 @@ export function migrateProjects(persisted: unknown, version: number): ProjectsDa
     const projects: Record<string, unknown> = { ...state.projects };
     for (const [id, p] of Object.entries(projects)) {
       if (isRecord(p) && p.kind === 'picture') projects[id] = { ...p, rowsPerWarp: 1, source: 'picture' };
+    }
+    state.projects = projects;
+  }
+  if (version < 6 && isRecord(state.projects)) {
+    const projects: Record<string, unknown> = { ...state.projects };
+    for (const [id, p] of Object.entries(projects)) {
+      if (isRecord(p) && p.kind === 'picture') projects[id] = { ...p, repeat: 'off' };
     }
     state.projects = projects;
   }
@@ -495,6 +513,7 @@ export const useProjects = create<ProjectsState>()(
             weaveAnyway: false,
             rowsPerWarp: cleanRowsPerWarp(input.rowsPerWarp, NEW_ROWS_PER_WARP),
             source: cleanSource(input.source, 'picture'),
+            repeat: cleanRepeat(input.repeat, 'auto'),
           };
           set((s) => commit(s, project, now));
           return id;
@@ -547,6 +566,7 @@ export const useProjects = create<ProjectsState>()(
               weaveAnyway: cleanBool(patch.weaveAnyway, imageChanged ? false : p.weaveAnyway),
               rowsPerWarp: cleanRowsPerWarp(patch.rowsPerWarp, p.rowsPerWarp),
               source: cleanSource(patch.source, imageChanged ? 'picture' : p.source),
+              repeat: cleanRepeat(patch.repeat, imageChanged ? 'auto' : p.repeat),
               row: restart ? 1 : p.row,
               twining: restart ? resetTwining(p) : p.twining,
             };

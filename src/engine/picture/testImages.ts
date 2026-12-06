@@ -298,3 +298,110 @@ export function toSource(img: TestImage, crop: CropRect | null = null): TestImag
   const { W, H } = sourceSize(cw, ch);
   return { W, H, px: resampleArea(cut, cw, ch, W, H) };
 }
+
+/** Colours of the synthetic patterned cloth (picture-v4 tests): pink floats on a gold ground. */
+export const FLOATS = {
+  ground: [176, 132, 52],
+  float: [226, 76, 92],
+} as const;
+
+export interface FloatLatticeOptions {
+  W?: number;
+  H?: number;
+  /** The repeat's size in pixels: whole floats across and an even number of float rows down (as on a loom), halves of those when centred. */
+  P?: number;
+  Q?: number;
+  /** Centred: diamonds, every other row of repeats offset by half (the owner's cloth). Rectangular: a grid of repeats. */
+  kind?: 'centred' | 'rectangular';
+  /** Where the lattice starts, in pixels. */
+  origin?: [number, number];
+  /** Largest random shift of each repeat, in pixels. */
+  jitter?: number;
+  /** Float size in pixels (across, down). */
+  float?: [number, number];
+  seed?: number;
+}
+
+/**
+ * Whether the motif is a float at (u, v), each 0..1 across one repeat (picture-v4 tests).
+ * Centred: a lattice of diamond outlines (the lines through the middles of the repeat's
+ * sides) with a small solid diamond in the middle of each diamond (the repeat's centre and
+ * its corners). Rectangular: a solid diamond in each repeat, with a band between the rows of them.
+ */
+export function floatMotif(u: number, v: number, kind: 'centred' | 'rectangular'): boolean {
+  const d = M.abs(u - 0.5) + M.abs(v - 0.5);
+  if (kind === 'centred') return M.abs(d - 0.5) < 0.07 || d < 0.13 || d > 0.87;
+  return d < 0.24 || v < 0.15;
+}
+
+/**
+ * The generator's motif as woven, at a picture position (no jitter): pink when the float
+ * there is pink. This is the tile `floatLattice` draws (picture-v4 tests).
+ */
+export function floatAt(x: number, y: number, opts: FloatLatticeOptions = {}): boolean {
+  const P = opts.P ?? 224;
+  const Q = opts.Q ?? 252;
+  const [ox, oy] = opts.origin ?? [0, 0];
+  const [fw, fh] = opts.float ?? [16, 9];
+  const row = M.floor(y / fh);
+  const off = row % 2 ? fw / 2 : 0;
+  const fcx = M.floor((x - off) / fw) * fw + off + fw / 2;
+  const fcy = row * fh + fh / 2;
+  return floatMotif(((((fcx - ox) / P) % 1) + 1) % 1, ((((fcy - oy) / Q) % 1) + 1) % 1, opts.kind ?? 'centred');
+}
+
+/**
+ * A close-up photo of patterned cloth, imitated (picture-v4 tests): a gold ground of fine
+ * ribs (thread texture), with pink weft floats (ovals lit on top, in a brick pattern) where
+ * the motif is pink; light falling off from the top left; noise; and each repeat shifted by
+ * a small random amount, as in a hand-woven piece.
+ */
+export function floatLattice(opts: FloatLatticeOptions = {}): TestImage {
+  const W = opts.W ?? 480;
+  const H = opts.H ?? 456;
+  const P = opts.P ?? 224;
+  const Q = opts.Q ?? 252;
+  const kind = opts.kind ?? 'centred';
+  const [ox, oy] = opts.origin ?? [0, 0];
+  const jitter = opts.jitter ?? 3;
+  const [fw, fh] = opts.float ?? [16, 9];
+  const rnd = lcg(opts.seed ?? 20261207);
+  const px = new Float32Array(W * H * 3);
+  const shift = new Float32Array(64 * 64 * 2).map(() => (rnd() * 2 - 1) * jitter);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      // Which repeat, and its jitter.
+      const rx = M.floor((x - ox) / P);
+      const ry = M.floor((y - oy) / Q);
+      const s = ((((ry & 63) * 64 + (rx & 63)) * 2) | 0) & (64 * 64 * 2 - 1);
+      const jx = x - shift[s];
+      const jy = y - shift[s + 1];
+      // The float this pixel is in: rows of floats fh tall, every other row offset by half.
+      const row = M.floor(jy / fh);
+      const off = row % 2 ? fw / 2 : 0;
+      const col = M.floor((jx - off) / fw);
+      const fcx = col * fw + off + fw / 2;
+      const fcy = row * fh + fh / 2;
+      const u = ((((fcx - ox) / P) % 1) + 1) % 1;
+      const v = ((((fcy - oy) / Q) % 1) + 1) % 1;
+      const dx = (jx - fcx) / (fw * 0.56);
+      const dy = (jy - fcy) / (fh * 0.56);
+      const inFloat = dx * dx + dy * dy <= 1 && floatMotif(u, v, kind);
+      let c: readonly number[];
+      let shade: number;
+      if (inFloat) {
+        c = FLOATS.float;
+        shade = 1.02 - 0.22 * dy - 0.18 * (dx * dx + dy * dy);
+      } else {
+        c = FLOATS.ground;
+        // Fine ribs: a thread every 4 px down, lit on top.
+        shade = 0.82 + 0.16 * M.sin((2 * M.PI * y) / 4);
+      }
+      const light = 1.12 - 0.28 * (0.5 * (x / W) + 0.5 * (y / H));
+      const noise = (rnd() - 0.5) * 14;
+      const o = (y * W + x) * 3;
+      for (let ch = 0; ch < 3; ch++) px[o + ch] = clamp255(c[ch] * shade * light + noise);
+    }
+  }
+  return { W, H, px };
+}
