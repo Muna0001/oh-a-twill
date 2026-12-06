@@ -635,6 +635,30 @@ describe('PictureGuide: picture v4 (repeating patterns)', () => {
     expect(project(id).repeat).toBe('auto');
   });
 
+  it('hides the thread count while every repeat is the same; shows it when the switch is off or nothing repeats', async () => {
+    const counted = { warps: 30, rows: 50, rowsPerWarp: 2, rowsPerWarpRaw: 1.9, pitchX: 16, pitchY: 4, confidence: 0.4 };
+    let none = false;
+    media.buildPicture.mockImplementation((p) =>
+      Promise.resolve({ ...fixture(p.rows || 4), W: p.warps, grid: new Uint8Array(p.warps * 4), H: 4, analysis: { level: 'good', score: 0.9, recommendedWarps: null, reasons: [], lightingCorrected: false, mergedColors: 0 }, threads: counted, repeat: none ? null : found(p.repeat === 'auto') }),
+    );
+    const id = seed({ algo: 2, source: 'weaving' });
+    await render(<PictureGuide projectId={id} />);
+    await settle();
+    expect(screen.getByTestId('picture-repeat')).toBeTruthy();
+    expect(screen.queryByTestId('picture-threads')).toBeNull();
+    await fireEvent.press(screen.getByTestId('picture-repeat-toggle'));
+    await settle();
+    expect(screen.getByTestId('picture-threads-line')).toHaveTextContent(pictureCopy.threadsLine(30, 50));
+    await fireEvent.press(screen.getByTestId('picture-repeat-toggle'));
+    await settle();
+    expect(screen.queryByTestId('picture-threads')).toBeNull();
+    none = true;
+    await act(async () => useProjects.getState().updatePicture(id, { k: 3 }));
+    await settle();
+    expect(screen.queryByTestId('picture-repeat')).toBeNull();
+    expect(screen.getByTestId('picture-threads-line')).toHaveTextContent(pictureCopy.threadsLine(30, 50));
+  });
+
   it('no card for a plain picture, or when nothing repeats', async () => {
     withRepeat();
     await render(<PictureGuide projectId={seed({ algo: 2 })} />);

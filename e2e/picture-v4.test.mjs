@@ -124,6 +124,8 @@ for (const { name, browser } of list) {
         assert.equal(await line.innerText(), 'We found a repeating pattern: 2 across, 2 up. Every repeat is woven the same.');
         await visibleTestId(page, 'picture-repeat-mirrored').waitFor();
         assert.equal(await visibleTestId(page, 'picture-repeat-toggle').getAttribute('aria-checked'), 'true');
+        // The thread count (it counts floats) would contradict the repeat chips: hidden while on.
+        assert.equal(await page.locator('[data-testid="picture-threads"]:visible').count(), 0);
 
         // At 24 warps, two repeats of 12.
         await page.getByText(/^24 warps by/).locator('visible=true').first().waitFor({ timeout: 20000 });
@@ -151,6 +153,7 @@ for (const { name, browser } of list) {
         await page.getByText('We found a repeating pattern: 2 across, 2 up.', { exact: true }).locator('visible=true').first().waitFor({ timeout: 20000 });
         assert.equal(await page.locator('[data-testid^="picture-repeat-warps-"]:visible').count(), 0);
         assert.equal((await sizeLine(page)).W, N);
+        await visibleTestId(page, 'picture-threads-line').waitFor({ timeout: 20000 });
 
         await assertNoHorizontalOverflow(page, 'picture v4');
         assertNoErrors(errors, 'picture v4');
