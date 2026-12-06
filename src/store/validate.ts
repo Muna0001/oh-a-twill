@@ -38,6 +38,12 @@ export function clampRows(v: unknown, fallback = 0): number {
   return Math.min(LIMITS.rows.max, Math.max(LIMITS.rows.min, n));
 }
 
+/** Rows per warp (picture row density): 1 to 2, to the nearest 0.05. */
+export function cleanRowsPerWarp(v: unknown, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.round(Math.min(2, Math.max(1, v)) * 20) / 20;
+}
+
 /** Current row: a whole number, never below 1, never above `maxRow` when given. */
 export function clampRow(v: unknown, maxRow?: number, fallback = 1): number {
   const n = toInt(v);

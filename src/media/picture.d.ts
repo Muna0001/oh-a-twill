@@ -11,5 +11,6 @@ export declare const importPictureFile: MediaApi['importPictureFile'];
 export declare const importPictureDataUrl: MediaApi['importPictureDataUrl'];
 export declare const samplePicture: MediaApi['samplePicture'];
 export declare const buildPicture: MediaApi['buildPicture'];
+export declare const suggestWeavingCrop: MediaApi['suggestWeavingCrop'];
 export declare const thumbnailSource: MediaApi['thumbnailSource'];
 export declare const deletePicture: MediaApi['deletePicture'];

@@ -43,6 +43,18 @@ export const pictureCopy = {
   fewerRows: 'Fewer rows',
   moreRows: 'More rows',
   matchShape: 'Match the picture’s shape',
+  density: 'Row density',
+  // The brief's "Square (1×)", "Medium (1.5×)", "Packed (2×)" do not fit three across a phone,
+  // so the buttons show the multiple and the hint (and each button's spoken label) the words.
+  densityHint: 'How many rows fit in the width of one warp: 1× is square. Weft-faced weaving packs more rows, 1.25× to 2×.',
+  densitySquare: '1×',
+  densityLight: '1.25×',
+  densityMedium: '1.5×',
+  densityPacked: '2×',
+  densitySquareLabel: 'Square, 1 row per warp width',
+  densityLightLabel: '1.25 rows per warp width',
+  densityMediumLabel: 'Medium, 1.5 rows per warp width',
+  densityPackedLabel: 'Packed, 2 rows per warp width',
   cleanup: 'Cleanup',
   tidy: 'Remove single-square specks',
 
@@ -79,6 +91,18 @@ export const pictureCopy = {
   cropBoxLabel: 'Area to weave',
   cropCorner: (corner: 'top left' | 'top right' | 'bottom left' | 'bottom right'): string => `Resize from the ${corner} corner`,
   cropped: 'Cropped',
+
+  /* Photos of weavings (picture v3) */
+  weavingLabel: 'This is a photo of a weaving',
+  weavingHint: 'We’ll read the yarn colors and count the warps and rows for you.',
+  weavingField: 'Photo',
+  weavingOffer: 'This looks like a photo of a weaving.',
+  weavingOfferAction: 'It’s a weaving',
+  weavingFramed: 'We framed the woven part. Move the box if it’s off.',
+  threadsLine: (warps: number, rows: number): string => `This looks like about ${warps} warps and ${rows} rows.`,
+  threadsNote: 'We counted the bumps in the yarn. Check against your loom: photos taken at an angle can throw it off.',
+  useThreads: 'Use these',
+  keepMine: 'Keep mine',
 
   /* How this will weave (picture v2) */
   howTitle: 'How this will weave',

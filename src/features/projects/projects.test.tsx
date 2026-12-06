@@ -3,9 +3,9 @@ import { router } from 'expo-router';
 
 import { getStitch } from '@/catalog';
 import { tileRowName } from '@/engine';
-import { resetStoresForTests, useProjects, useSettings } from '@/store';
+import { resetStoresForTests, useProjects, useSettings, type PictureProject } from '@/store';
 
-import { fitHint } from './helpers';
+import { fitHint, pictureHeight } from './helpers';
 import { ProjectScreen } from './ProjectScreen';
 import { ProjectSetupScreen } from './ProjectSetupScreen';
 import { ProjectsScreen } from './ProjectsScreen';
@@ -362,5 +362,25 @@ describe('SettingsScreen', () => {
     expect(screen.getByText('Everything stays on this device. Your pictures are never uploaded, and nothing is tracked.')).toBeTruthy();
     expect(screen.getByText('Your projects are saved on this device only.')).toBeTruthy();
     expect(screen.getByText(/^Version /)).toBeTruthy();
+  });
+});
+
+describe('pictureHeight', () => {
+  const pic = (extra: Partial<PictureProject>): PictureProject => {
+    const id = useProjects.getState().createPicture({ name: 'P', imageUri: 'pic://1', imageW: 240, imageH: 300 });
+    return { ...(useProjects.getState().projects[id] as PictureProject), ...extra };
+  };
+
+  it('follows the crop and the row density, like the picture guide', async () => {
+    await resetStoresForTests();
+    // 24 warps, 240 x 300: 30 rows square, 45 at 1.5 (new pictures), 60 packed.
+    expect(pictureHeight(pic({ rowsPerWarp: 1 }))).toBe(30);
+    expect(pictureHeight(pic({}))).toBe(45);
+    expect(pictureHeight(pic({ rowsPerWarp: 2 }))).toBe(60);
+    // The crop's shape: half the width, a quarter of the height: 24 x (75 / 120) x 1.5 = 22.5 → 23.
+    expect(pictureHeight(pic({ crop: { x: 0, y: 0, w: 0.5, h: 0.25 } }))).toBe(23);
+    // Rows chosen by hand win; no picture, no height.
+    expect(pictureHeight(pic({ rows: 17 }))).toBe(17);
+    expect(pictureHeight(pic({ imageUri: null }))).toBeNull();
   });
 });

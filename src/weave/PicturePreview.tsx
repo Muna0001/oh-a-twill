@@ -15,6 +15,11 @@ export type PicturePreviewProps = {
   onJump: (row: number) => void;
   /** Tallest the preview gets before it scrolls (inside its well). Default 70% of the window height. */
   maxHeight?: number;
+  /**
+   * Rows in the width of one warp (the project's row density). Each cell is drawn
+   * 1 / rowsPerWarp as tall as it is wide, so the preview has the shape of the real piece. Default 1.
+   */
+  rowsPerWarp?: number;
   testID?: string;
 };
 
@@ -34,7 +39,7 @@ export function previewCell(width: number, cols: number, zoom: boolean): number 
  * The whole picture as it will be woven, in a `surfaceAlt` well. The current row is framed in papaya, rows still to weave
  * (above it) are lightened, tapping a row jumps to it, and it keeps the current row in view.
  */
-export function PicturePreview({ pic, currentRow, onJump, maxHeight, testID }: PicturePreviewProps) {
+export function PicturePreview({ pic, currentRow, onJump, maxHeight, rowsPerWarp = 1, testID }: PicturePreviewProps) {
   const { W, H } = pic;
   const theme = useTheme();
   const window = useWindowDimensions();
@@ -44,8 +49,10 @@ export function PicturePreview({ pic, currentRow, onJump, maxHeight, testID }: P
   // Zoom only does something when fitting had to go below the zoomed minimum.
   const canZoom = fitted < PREVIEW_CELL.zoomMin;
   const cell = previewCell(width, W, zoom && canZoom);
+  const rpw = Number.isFinite(rowsPerWarp) && rowsPerWarp > 0 ? rowsPerWarp : 1;
+  const cellH = cell / rpw;
   const limit = maxHeight ?? Math.round(window.height * 0.7);
-  const viewport = Math.min(limit, H * cell);
+  const viewport = Math.min(limit, H * cellH);
   const finished = currentRow > H;
   const yCurrent = H - currentRow;
 
@@ -57,8 +64,8 @@ export function PicturePreview({ pic, currentRow, onJump, maxHeight, testID }: P
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   useEffect(() => {
     if (finished) return;
-    scroller.current?.scrollTo({ y: Math.max(0, yCurrent * cell - viewport / 2), animated: false });
-  }, [finished, yCurrent, cell, viewport]);
+    scroller.current?.scrollTo({ y: Math.max(0, yCurrent * cellH - viewport / 2), animated: false });
+  }, [finished, yCurrent, cellH, viewport]);
 
   const grid = (
     // White underneath, so that the faded rows get lighter in the dark theme too.
@@ -69,11 +76,12 @@ export function PicturePreview({ pic, currentRow, onJump, maxHeight, testID }: P
         rows={H}
         colorAt={colorAt}
         cell={cell}
+        cellH={cellH}
         // Warp lines would hide cells this small.
         lines={cell >= PREVIEW_CELL.zoomMin}
         highlightRow={finished ? undefined : yCurrent}
         dimRows={dimRows}
-        dimOpacity={0.65}
+        dimOpacity={0.8}
         onPressRow={pressRow}
         rowLabel={rowLabel}
         accessibilityLabel={weaveCopy.previewLabel}

@@ -12,6 +12,7 @@ import { boxAverage, type CropRect } from '@/engine/picture';
 import { guarded, isImageType, PictureError } from './errors';
 import {
   createBuilder,
+  createCropSuggester,
   createSampler,
   fitWithin,
   JPEG_QUALITY,
@@ -328,6 +329,7 @@ async function readSamples(uri: string, W: number, H: number, crop: CropRect | n
 const sampler = createSampler(readSamples);
 const samplePicture = sampler.samplePicture;
 const buildPicture = createBuilder(samplePicture, sampler.sampleSource);
+const suggestWeavingCrop = createCropSuggester(sampler.sampleSource);
 
 /* ---------- Thumbnails and deletion ---------- */
 
@@ -349,6 +351,7 @@ function thumbnailSource(uri: string): Promise<string> {
 async function deletePicture(uri: string): Promise<void> {
   sampler.forget(uri);
   buildPicture.forget(uri);
+  suggestWeavingCrop.forget(uri);
   const id = idOf(uri);
   if (id === null) return;
   const pending = objectUrls.get(id);
@@ -361,7 +364,7 @@ async function deletePicture(uri: string): Promise<void> {
   }
 }
 
-export { buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, thumbnailSource };
+export { buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, suggestWeavingCrop, thumbnailSource };
 
 // Compile-time check that this file implements the whole interface.
-({ buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, thumbnailSource }) satisfies MediaApi;
+({ buildPicture, deletePicture, importPictureDataUrl, importPictureFile, pickPicture, samplePicture, suggestWeavingCrop, thumbnailSource }) satisfies MediaApi;

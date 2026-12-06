@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { importPictureFile, messageFor, pickPicture, type PickedPicture, type PickSource } from '@/media';
-import { useProject, useProjects, useSettings, type PicturePatch, type PictureProject } from '@/store';
+import { useProject, useProjects, useSettings, type PicturePatch, type PictureProject, type PictureSource } from '@/store';
 import { scrollIntoView, tapHaptic, useHapticTrigger, useKeepAwake, useRowKeys } from '@/platform';
 import { BottomBar, Button, Chip, EmptyState, Header, Panel, Screen, Stepper, Text, useTheme } from '@/ui';
 import { LIMITS, type CropRect } from '@/engine';
@@ -14,6 +14,7 @@ import { CropStep } from './CropStep';
 import { HowItWeaves } from './HowItWeaves';
 import { PicturePanel, UpdatingNote, useThumbnail } from './PicturePanel';
 import { RowCard } from './RowCard';
+import { ThreadsCard } from './ThreadsCard';
 import { usePictureGrid } from './usePictureGrid';
 
 function goBack() {
@@ -74,12 +75,12 @@ function Guide({ project }: { project: PictureProject }) {
     setCropping({ picked });
   }, []);
 
-  const onCropDone = (crop: CropRect | null) => {
+  const onCropDone = (crop: CropRect | null, source: PictureSource) => {
     if (cropping && cropping !== 'edit') {
       const { picked } = cropping;
-      update({ imageUri: picked.uri, imageW: picked.width, imageH: picked.height, crop });
+      update({ imageUri: picked.uri, imageW: picked.width, imageH: picked.height, crop, source });
     } else {
-      update({ crop });
+      update({ crop, source });
     }
     setCropping(null);
   };
@@ -100,6 +101,21 @@ function Guide({ project }: { project: PictureProject }) {
   const onDropFile = useCallback((file: File) => runImport(() => importPictureFile(file)), [runImport]);
 
   const analysis = pic?.analysis ?? null;
+  // "This looks like about N warps and M rows" (picture v3): weaving mode only, once per
+  // picture and crop, and not when the project already has those numbers.
+  const [threadsDismissed, setThreadsDismissed] = useState<string | null>(null);
+  const c = project.crop;
+  const threadsKey = `${project.imageUri}|${c ? `${c.x},${c.y},${c.w},${c.h}` : 'all'}`;
+  const est = pic?.threads;
+  const showThreads =
+    project.source === 'weaving' &&
+    !cropping &&
+    !trying &&
+    !!est &&
+    est.warps !== null &&
+    est.rows !== null &&
+    threadsDismissed !== threadsKey &&
+    !(est.warps === project.warps && est.rows === pic?.H);
   // A poor picture's row guide waits behind "Weave it anyway" (remembered on the project).
   const guideHidden = analysis?.level === 'poor' && !project.weaveAnyway;
   const ready = !!(project.imageUri && pic) && !guideHidden && !trying && !cropping;
@@ -184,9 +200,11 @@ function Guide({ project }: { project: PictureProject }) {
           <CropStep
             key={cropUri ?? ''}
             src={cropSrc}
+            uri={cropUri}
             imageW={cropping === 'edit' ? project.imageW : cropping.picked.width}
             imageH={cropping === 'edit' ? project.imageH : cropping.picked.height}
             initial={cropping === 'edit' ? project.crop : null}
+            initialSource={cropping === 'edit' ? project.source : 'picture'}
             onDone={onCropDone}
           />
         ) : (
@@ -224,7 +242,7 @@ function Guide({ project }: { project: PictureProject }) {
             </View>
             {tryGrid.pic ? (
               <View style={{ marginTop: theme.spacing.lg }}>
-                <PicturePreview testID="picture-offer-preview" pic={tryGrid.pic} currentRow={tryGrid.pic.H + 1} onJump={() => {}} />
+                <PicturePreview testID="picture-offer-preview" pic={tryGrid.pic} rowsPerWarp={project.rowsPerWarp} currentRow={tryGrid.pic.H + 1} onJump={() => {}} />
               </View>
             ) : (
               <View style={{ marginTop: theme.spacing.md }}>
@@ -240,6 +258,19 @@ function Guide({ project }: { project: PictureProject }) {
             </View>
           </Panel>
         )
+      ) : null}
+
+      {showThreads && pic?.threads ? (
+        <ThreadsCard
+          warps={pic.threads.warps!}
+          rows={pic.threads.rows!}
+          onUse={() => {
+            const t = pic.threads!;
+            update({ warps: t.warps!, rows: t.rows!, ...(t.rowsPerWarp ? { rowsPerWarp: t.rowsPerWarp } : {}) });
+            setThreadsDismissed(threadsKey);
+          }}
+          onKeep={() => setThreadsDismissed(threadsKey)}
+        />
       ) : null}
 
       {analysis && pic && !cropping && !trying ? (
@@ -273,6 +304,7 @@ function Guide({ project }: { project: PictureProject }) {
           <PicturePreview
             testID="picture-preview"
             pic={pic}
+            rowsPerWarp={project.rowsPerWarp}
             currentRow={ready ? row : pic.H + 1}
             onJump={(r) => {
               if (ready) useProjects.getState().setRow(id, Math.min(H, Math.max(1, r)), H);

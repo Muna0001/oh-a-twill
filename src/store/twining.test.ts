@@ -296,7 +296,7 @@ describe('saved state', () => {
     await flush();
     const saved = JSON.parse((await AsyncStorage.getItem(PROJECTS_KEY))!);
     expect(saved.version).toBe(PROJECTS_VERSION);
-    expect(PROJECTS_VERSION).toBe(4);
+    expect(PROJECTS_VERSION).toBe(5);
     expect(saved.state.projects.a.twining).toEqual(OFF);
   });
 

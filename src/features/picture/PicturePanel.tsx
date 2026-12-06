@@ -16,6 +16,19 @@ const weaveOptions: readonly SegmentedOption<PicWeave>[] = [
   { value: 'plain', label: copy.weavePlain },
 ];
 
+type Density = '1' | '1.25' | '1.5' | '2';
+const densityOptions: readonly SegmentedOption<Density>[] = [
+  { value: '1', label: copy.densitySquare, accessibilityLabel: copy.densitySquareLabel },
+  { value: '1.25', label: copy.densityLight, accessibilityLabel: copy.densityLightLabel },
+  { value: '1.5', label: copy.densityMedium, accessibilityLabel: copy.densityMediumLabel },
+  { value: '2', label: copy.densityPacked, accessibilityLabel: copy.densityPackedLabel },
+];
+
+/** The option nearest a saved row density. */
+function densityOf(rowsPerWarp: number): Density {
+  return rowsPerWarp < 1.125 ? '1' : rowsPerWarp < 1.375 ? '1.25' : rowsPerWarp < 1.75 ? '1.5' : '2';
+}
+
 /** The display URI for a stored picture (`imageUri` is opaque), or null until it resolves. */
 export function useThumbnail(uri: string | null): string | null {
   const [resolved, setResolved] = useState<{ uri: string; src: string } | null>(null);
@@ -64,7 +77,7 @@ export type PicturePanelProps = {
   onPick: (source: 'library' | 'camera') => void;
   /** Web drag and drop. */
   onDropFile: (file: File) => void;
-  onChange: (patch: { weave?: PicWeave; k?: number; rows?: number; tidy?: boolean }) => void;
+  onChange: (patch: { weave?: PicWeave; k?: number; rows?: number; tidy?: boolean; rowsPerWarp?: number }) => void;
   /** Turn start and finish twining on or off. */
   onTwining: (enabled: boolean) => void;
   /** Open the crop step for the current picture. */
@@ -217,6 +230,19 @@ export function PicturePanel({ project, pic, building, error, picking, onPick, o
             incrementLabel={copy.moreRows}
           />
           {showMatch ? <Button variant="link" label={copy.matchShape} onPress={() => onChange({ rows: 0 })} style={{ marginLeft: -8, marginTop: theme.spacing.xs }} /> : null}
+        </View>
+        <View style={{ flexBasis: '100%' }}>
+          <FieldLabel>{copy.density}</FieldLabel>
+          <Segmented
+            options={densityOptions}
+            value={densityOf(project.rowsPerWarp)}
+            onChange={(v) => onChange({ rowsPerWarp: Number(v) })}
+            accessibilityLabel={copy.density}
+            testID="picture-density"
+          />
+          <Text variant="hint" style={{ marginTop: theme.spacing.xs }}>
+            {copy.densityHint}
+          </Text>
         </View>
         <View>
           <FieldLabel>{copy.cleanup}</FieldLabel>

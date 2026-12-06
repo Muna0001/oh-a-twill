@@ -54,7 +54,21 @@ export interface PictureProject extends ProjectBase {
   crop: CropRect | null;
   /** The person chose to weave a picture rated "poor" anyway (shows the row guide). Reset by a new picture. */
   weaveAnyway: boolean;
+  /**
+   * Rows that fit in the width of one warp (1, 1.5 or 2): weft-faced weaving packs more rows.
+   * Auto rows = warps x (crop height / crop width) x rowsPerWarp. Contract change authorised
+   * by the picture-v3 brief, part A.
+   */
+  rowsPerWarp: number;
+  /**
+   * What the picture is: any picture, or a photo of a weaving (yarn colours read through the
+   * thread texture). Contract change authorised by the picture-v3 brief, part B.
+   */
+  source: PictureSource;
 }
+
+/** See `PictureProject.source`. */
+export type PictureSource = 'picture' | 'weaving';
 
 export type Project = PatternProject | PictureProject;
 

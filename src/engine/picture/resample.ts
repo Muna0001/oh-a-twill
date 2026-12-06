@@ -266,3 +266,50 @@ export function median3(input: Float32Array, W: number, H: number, ch = 3): Floa
   }
   return out;
 }
+
+/** Median of `n` values in `buf` (reordered in place). */
+function medianOf(buf: Float64Array, n: number): number {
+  // Insertion sort: windows are a few dozen values at most.
+  for (let i = 1; i < n; i++) {
+    const v = buf[i];
+    let j = i - 1;
+    while (j >= 0 && buf[j] > v) {
+      buf[j + 1] = buf[j];
+      j--;
+    }
+    buf[j + 1] = v;
+  }
+  return n & 1 ? buf[n >> 1] : 0.5 * (buf[(n >> 1) - 1] + buf[n >> 1]);
+}
+
+/**
+ * Separable median of an image with `ch` interleaved channels: a running median over
+ * `2 rx + 1` pixels across, then over `2 ry + 1` down (per channel; windows shrink at the
+ * edges). A cheap stand-in for a full rx x ry median that flattens texture at that scale
+ * while keeping edges between larger areas.
+ */
+export function medianSeparable(input: Float32Array, W: number, H: number, rx: number, ry: number, ch = 3): Float32Array {
+  const pass = (src: Float32Array, horizontal: boolean, r: number): Float32Array => {
+    const out = new Float32Array(src.length);
+    const buf = new Float64Array(2 * r + 1);
+    const len = horizontal ? W : H;
+    const lines = horizontal ? H : W;
+    for (let line = 0; line < lines; line++) {
+      for (let i = 0; i < len; i++) {
+        const a = M.max(0, i - r);
+        const b = M.min(len - 1, i + r);
+        for (let c = 0; c < ch; c++) {
+          let n = 0;
+          for (let k = a; k <= b; k++) buf[n++] = src[((horizontal ? line * W + k : k * W + line) * ch) + c];
+          out[((horizontal ? line * W + i : i * W + line) * ch) + c] = medianOf(buf, n);
+        }
+      }
+    }
+    return out;
+  };
+  const rrx = M.max(0, M.round(rx));
+  const rry = M.max(0, M.round(ry));
+  let out = rrx > 0 ? pass(input, true, rrx) : Float32Array.from(input);
+  if (rry > 0) out = pass(out, false, rry);
+  return out;
+}

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 
-import { autoRows, repWidth, type Structure } from '@/engine';
+import { autoRows, cleanCrop, LIMITS, repWidth, type Structure } from '@/engine';
 import type { PictureProject } from '@/store';
 
 import { copy } from './copy';
@@ -13,12 +13,18 @@ export function fitHint(stitch: Structure, warps: number): string {
   return warps % R === 0 ? copy.setup.fitClean(warps / R, R) : copy.setup.fitExtra(Math.floor(warps / R), R, warps % R);
 }
 
-/** Picture height in rows, or null when the project has no picture yet. */
+/**
+ * Picture height in rows, or null when the project has no picture yet: the chosen rows, or
+ * the shape of the picture's crop at its row density (as the picture guide builds it).
+ */
 export function pictureHeight(p: PictureProject): number | null {
   if (!p.imageUri) return null;
   if (p.rows > 0) return p.rows;
-  if (p.imageW > 0 && p.imageH > 0) return autoRows(p.warps, p.imageW, p.imageH);
-  return null;
+  if (!(p.imageW > 0 && p.imageH > 0)) return null;
+  const c = cleanCrop(p.crop);
+  const w = c ? p.imageW * c.w : p.imageW;
+  const h = c ? p.imageH * c.h : p.imageH;
+  return Math.max(LIMITS.rows.min, Math.min(LIMITS.rows.max, autoRows(p.warps, w, h, p.rowsPerWarp)));
 }
 
 /** Short local date: "Nov 14", with the year when it is not this year. */

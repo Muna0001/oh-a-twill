@@ -13,9 +13,10 @@ export {
   importPictureFile,
   pickPicture,
   samplePicture,
+  suggestWeavingCrop,
   thumbnailSource,
 } from './picture';
 export { copy, messageFor } from './copy';
 export { PictureError } from './errors';
 export type { PictureErrorCode } from './errors';
-export type { BuildPictureParams, BuiltPicture, MediaApi, PickedPicture, PickSource } from './types';
+export type { BuildPictureParams, BuiltPicture, MediaApi, PickedPicture, PickSource, SuggestedCrop } from './types';

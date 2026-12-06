@@ -1,4 +1,4 @@
-import type { CropRect, PictureAnalysis } from '@/engine/picture';
+import type { CropRect, PictureAnalysis, ThreadEstimate, WeavingCrop } from '@/engine/picture';
 import type { PictureGrid } from '@/engine/types';
 
 export type PickSource = 'library' | 'camera';
@@ -28,13 +28,21 @@ export interface BuildPictureParams {
   algo?: 1 | 2;
   /** The part of the picture to weave, as fractions; null or missing = all of it. */
   crop?: CropRect | null;
+  /** Rows in the width of one warp, for auto rows (docs/briefs/picture-v3.md, part A). Default 1. */
+  rowsPerWarp?: number;
+  /** 'weaving' reads a photo of a weaving through its thread texture (v2 only). Default 'picture'. */
+  source?: 'picture' | 'weaving';
 }
 
 /**
  * `autoH` is the row count that matches the picture's (or crop's) shape at this warp count.
  * `analysis` says how well it will weave (v2 only; null for v1).
+ * `threads`: the warps and rows counted in a photo of a weaving (v2 weaving mode only).
  */
-export type BuiltPicture = PictureGrid & { autoH: number; analysis: PictureAnalysis | null };
+export type BuiltPicture = PictureGrid & { autoH: number; analysis: PictureAnalysis | null; threads?: ThreadEstimate | null };
+
+/** Where a photo of a weaving is woven (docs/briefs/picture-v3.md, part B). */
+export type SuggestedCrop = WeavingCrop;
 
 /** The platform half of the module. `picture.web.ts` and `picture.native.ts` both implement it. */
 export interface MediaApi {
@@ -47,6 +55,11 @@ export interface MediaApi {
   /** W * H averaged pixels of the picture (or its crop) as r, g, b triples (the engine's `boxAverage` output). */
   samplePicture(uri: string, W: number, H: number, crop?: CropRect | null): Promise<Float32Array>;
   buildPicture(p: BuildPictureParams): Promise<BuiltPicture>;
+  /**
+   * Reads the whole picture for thread texture: the woven area (`crop`, null when unsure)
+   * and how much it looks like a photo of a weaving (`confidence`). Cached per picture.
+   */
+  suggestWeavingCrop(uri: string, imageW: number, imageH: number): Promise<SuggestedCrop>;
   /** A URI that `<Image source={{ uri }}>` can display. */
   thumbnailSource(uri: string): Promise<string>;
   deletePicture(uri: string): Promise<void>;

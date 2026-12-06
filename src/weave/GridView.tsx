@@ -20,6 +20,8 @@ export type GridViewProps = {
   colorAt: (x: number, y: number) => string;
   /** Cell size in px. Default: fits the available width, between `minCell` and `maxCell`. */
   cell?: number;
+  /** Cell height in px, when cells are not square (a picture's packed rows). Default `cell`. Needs `cell`. */
+  cellH?: number;
   /** Smallest automatic cell size. Default 6. When the grid is wider than the space it scrolls sideways. */
   minCell?: number;
   /** Largest automatic cell size. Default 32. */
@@ -48,6 +50,7 @@ type BandProps = {
   y1: number;
   cols: number;
   cell: number;
+  cellH: number;
   gap: number;
   colorAt: (x: number, y: number) => string;
   /** One character per row: '1' = dimmed. A string so that an unchanged band skips rendering. */
@@ -74,15 +77,16 @@ export function bandBlocks(cols: number, y0: number, y1: number, colorAt: (x: nu
   return blocks;
 }
 
-const Band = memo(function Band({ y0, y1, cols, cell, gap, colorAt, dimMask, dimOpacity, lines }: BandProps) {
+const Band = memo(function Band({ y0, y1, cols, cell, cellH, gap, colorAt, dimMask, dimOpacity, lines }: BandProps) {
   const pitch = cell + gap;
+  const pitchY = cellH + gap;
   const width = cols * pitch - gap;
-  const height = (y1 - y0) * pitch;
+  const height = (y1 - y0) * pitchY;
   const blocks = bandBlocks(cols, y0, y1, colorAt, dimMask, gap === 0);
   const draw = (b: RowBlock): ReactNode[] =>
     b.runs.map((r) => {
-      const top = (b.y - y0) * pitch;
-      if (gap === 0) return <Rect key={`${b.y}-${r.x}`} x={r.x * cell} y={top} width={r.n * cell} height={b.h * cell} fill={r.color} />;
+      const top = (b.y - y0) * pitchY;
+      if (gap === 0) return <Rect key={`${b.y}-${r.x}`} x={r.x * cell} y={top} width={r.n * cell} height={b.h * cellH} fill={r.color} />;
       // One dashed line per run keeps the gaps between cells without one node per cell.
       const x1 = r.x * pitch;
       return (
@@ -90,10 +94,10 @@ const Band = memo(function Band({ y0, y1, cols, cell, gap, colorAt, dimMask, dim
           key={`${b.y}-${r.x}`}
           x1={x1}
           x2={x1 + r.n * pitch - gap}
-          y1={top + cell / 2}
-          y2={top + cell / 2}
+          y1={top + cellH / 2}
+          y2={top + cellH / 2}
           stroke={r.color}
-          strokeWidth={cell}
+          strokeWidth={cellH}
           strokeDasharray={r.n > 1 ? [cell, gap] : undefined}
         />
       );
@@ -180,11 +184,12 @@ export function fitCell(width: number, cols: number, gap: number, min: number, m
 
 type GridBodyProps = Omit<GridViewProps, 'cell' | 'minCell' | 'maxCell'> & { cell: number };
 
-const GridBody = memo(function GridBody({ cols, rows, colorAt, cell, gap = 0, highlightRow, dimRows, dimOpacity = 0.55, onPressRow, rowLabel, accessibilityLabel, lines = false, testID }: GridBodyProps) {
+const GridBody = memo(function GridBody({ cols, rows, colorAt, cell, cellH = cell, gap = 0, highlightRow, dimRows, dimOpacity = 0.55, onPressRow, rowLabel, accessibilityLabel, lines = false, testID }: GridBodyProps) {
   const theme = useTheme();
   const pitch = cell + gap;
+  const pitchY = cellH + gap;
   const width = cols * pitch - gap;
-  const height = rows * pitch - gap;
+  const height = rows * pitchY - gap;
   const bands = useMemo(() => {
     const out: { y0: number; y1: number; dimMask: string }[] = [];
     for (let y0 = 0; y0 < rows; y0 += BAND_ROWS) {
@@ -201,9 +206,9 @@ const GridBody = memo(function GridBody({ cols, rows, colorAt, cell, gap = 0, hi
       testID={testID}
       accessibilityRole={onPressRow ? undefined : 'image'}
       accessibilityLabel={onPressRow ? undefined : accessibilityLabel}
-      style={{ width, height, overflow: cell < SMALL_CELL ? 'visible' : 'hidden' }}>
+      style={{ width, height, overflow: cellH < SMALL_CELL ? 'visible' : 'hidden' }}>
       {bands.map((b) => (
-        <Band key={b.y0} y0={b.y0} y1={b.y1} cols={cols} cell={cell} gap={gap} colorAt={colorAt} dimMask={b.dimMask} dimOpacity={dimOpacity} lines={lines} />
+        <Band key={b.y0} y0={b.y0} y1={b.y1} cols={cols} cell={cell} cellH={cellH} gap={gap} colorAt={colorAt} dimMask={b.dimMask} dimOpacity={dimOpacity} lines={lines} />
       ))}
       {showMark ? (
         <View
@@ -211,9 +216,9 @@ const GridBody = memo(function GridBody({ cols, rows, colorAt, cell, gap = 0, hi
           pointerEvents="none"
           // Rows under 6 px are framed from outside, so the frame does not cover the row.
           style={
-            cell < SMALL_CELL
-              ? { position: 'absolute', left: 0, top: highlightRow * pitch - 2, width, height: cell + 4, borderWidth: 2, borderColor: theme.colors.papaya }
-              : { position: 'absolute', left: 0, top: highlightRow * pitch, width, height: cell, borderWidth: 2, borderColor: theme.colors.papaya, borderRadius: Math.min(theme.radii.frame, cell / 2) }
+            cellH < SMALL_CELL
+              ? { position: 'absolute', left: 0, top: highlightRow * pitchY - 2, width, height: cellH + 4, borderWidth: 2, borderColor: theme.colors.papaya }
+              : { position: 'absolute', left: 0, top: highlightRow * pitchY, width, height: cellH, borderWidth: 2, borderColor: theme.colors.papaya, borderRadius: Math.min(theme.radii.frame, cellH / 2) }
           }
         />
       ) : null}
@@ -221,7 +226,7 @@ const GridBody = memo(function GridBody({ cols, rows, colorAt, cell, gap = 0, hi
         <RowPressOverlay
           testID={testID ? `${testID}-press` : undefined}
           rows={rows}
-          pitch={pitch}
+          pitch={pitchY}
           onPressRow={onPressRow}
           currentRow={highlightRow}
           rowLabel={rowLabel}

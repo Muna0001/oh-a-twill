@@ -140,10 +140,12 @@ export function levelFor(score: number): AnalysisLevel {
 /** The two most different palette colours, ΔE_OK. */
 export function paletteContrast(model: PictureModel): number {
   const C = model.centroids;
+  // Weaving mode clusters on scaled lightness; contrast is in true OKLab.
+  const lw = model.prepared.lWeight ?? 1;
   let best = 0;
   for (let i = 0; i < model.K; i++) {
     for (let j = i + 1; j < model.K; j++) {
-      const a = C[i * 3] - C[j * 3];
+      const a = (C[i * 3] - C[j * 3]) / lw;
       const b = C[i * 3 + 1] - C[j * 3 + 1];
       const c = C[i * 3 + 2] - C[j * 3 + 2];
       best = M.max(best, M.sqrt(a * a + b * b + c * c));
@@ -183,6 +185,8 @@ export interface AnalyzeOptions {
   tidy: boolean;
   /** The picture's (crop's) width / height; defaults to the source's. */
   aspect?: number;
+  /** Rows in the width of one warp, for auto rows in the warp search. Default 1. */
+  rowsPerWarp?: number;
   /** The grid actually built at warps x rows, in cluster indices; computed when missing. */
   cells?: Uint8Array;
 }
@@ -192,7 +196,7 @@ export function analyzePicture(model: PictureModel, opts: AnalyzeOptions): Pictu
   const { warps, rows, tidy } = opts;
   const aspect = opts.aspect && opts.aspect > 0 ? opts.aspect : model.prepared.W / model.prepared.H;
   const rowsFor = (W: number): number => {
-    const h = opts.autoRows ? autoRows(W, aspect, 1) : M.round((rows * W) / M.max(1, warps));
+    const h = opts.autoRows ? autoRows(W, aspect, 1, opts.rowsPerWarp ?? 1) : M.round((rows * W) / M.max(1, warps));
     return M.max(LIMITS.rows.min, M.min(LIMITS.rows.max, h));
   };
   const score = opts.cells ? fidelity(idealLabels(model), opts.cells, warps, rows).score : scoreAt(model, warps, rows, tidy);
@@ -218,8 +222,9 @@ export function analyzePicture(model: PictureModel, opts: AnalyzeOptions): Pictu
   if (level === 'poor' && recommendedWarps === null) reasons.push({ code: 'too-detailed-for-loom', maxWarps: LIMITS.warps.max });
   const contrast = paletteContrast(model);
   if (contrast < ANALYSIS.lowContrast) reasons.push({ code: 'low-contrast', contrast });
-  const texture = backgroundTexture(model);
-  if (contrast > 0 && texture / contrast > ANALYSIS.texture) reasons.push({ code: 'textured-photo', texture, contrast });
+  const texture = model.prepared.weaving ? 0 : backgroundTexture(model);
+  // A photo of a weaving is meant to be textured: its texture was read, not scored (picture-v3, part B).
+  if (!model.prepared.weaving && contrast > 0 && texture / contrast > ANALYSIS.texture) reasons.push({ code: 'textured-photo', texture, contrast });
   if (model.prepared.lightingCorrected) reasons.push({ code: 'uneven-light-corrected', range: model.prepared.lightRange });
   if (model.mergedColors > 0) reasons.push({ code: 'colors-merged', merged: model.mergedColors });
 

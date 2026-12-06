@@ -6,6 +6,7 @@ import {
   preparePicture,
   quantize,
   sourceSize,
+  suggestWeavingCrop,
   toPictureGrid,
   voteGrid,
   type CropRect,
@@ -15,7 +16,7 @@ import {
 import { LIMITS } from '@/engine/types';
 
 import { guarded, PictureError } from './errors';
-import type { BuildPictureParams, BuiltPicture } from './types';
+import type { BuildPictureParams, BuiltPicture, SuggestedCrop } from './types';
 
 /** The reference samples the picture at 4x the grid and averages 4 x 4 blocks. */
 export const SAMPLE_FACTOR = 4;
@@ -139,11 +140,14 @@ export function croppedSize(p: { imageW: number; imageH: number; crop?: CropRect
   return c ? { w: p.imageW * c.w, h: p.imageH * c.h } : { w: p.imageW, h: p.imageH };
 }
 
-/** Grid height: the chosen row count, or the shape of the picture (or its crop) when `rows` is 0. */
-export function resolveRows(p: Pick<BuildPictureParams, 'imageW' | 'imageH' | 'warps' | 'rows' | 'crop'>): { H: number; autoH: number } {
+/**
+ * Grid height: the chosen row count, or, when `rows` is 0, the shape of the picture (or its
+ * crop) with `rowsPerWarp` rows in the width of one warp.
+ */
+export function resolveRows(p: Pick<BuildPictureParams, 'imageW' | 'imageH' | 'warps' | 'rows' | 'crop' | 'rowsPerWarp'>): { H: number; autoH: number } {
   const { min, max } = LIMITS.rows;
   const { w, h } = croppedSize(p);
-  const autoH = clamp(autoRows(p.warps, w, h), min, max);
+  const autoH = clamp(autoRows(p.warps, w, h, p.rowsPerWarp ?? 1), min, max);
   const H = p.rows ? clamp(Math.round(p.rows), min, max) : autoH;
   return { H, autoH };
 }
@@ -165,7 +169,8 @@ export function createBuilder(
 
   function modelFor(p: BuildPictureParams, crop: CropRect | null): Promise<PictureModel> {
     const read = sampleSource ?? ((uri, W, H, c) => samplePicture(uri, W, H, c));
-    const base = `${cropKey(crop)}|${p.imageUri}`;
+    const weaving = p.source === 'weaving';
+    const base = `${weaving ? 'weaving' : 'picture'}|${cropKey(crop)}|${p.imageUri}`;
     const key = `${Math.max(2, Math.min(8, Math.round(p.k)))}|${base}`;
     const hit = models.get(key);
     if (hit) return hit;
@@ -175,7 +180,7 @@ export function createBuilder(
       const size = sourceSize(w, h);
       prep = read(p.imageUri, size.W, size.H, crop).then(async (px) => {
         await nextMacrotask();
-        return preparePicture(px, size.W, size.H);
+        return preparePicture(px, size.W, size.H, { weaving });
       });
       prepared.set(base, prep);
       prep.catch(() => prepared.delete(base));
@@ -204,8 +209,9 @@ export function createBuilder(
       await nextMacrotask();
       const cells = voteGrid(model, W, H, p.tidy);
       const { w, h } = croppedSize({ ...p, crop });
-      const analysis = analyzePicture(model, { warps: W, rows: H, autoRows: H === autoH, tidy: p.tidy, aspect: w / h, cells });
-      return { ...toPictureGrid(model, cells, W, H), autoH, analysis };
+      const analysis = analyzePicture(model, { warps: W, rows: H, autoRows: H === autoH, tidy: p.tidy, aspect: w / h, rowsPerWarp: p.rowsPerWarp ?? 1, cells });
+      const threads = model.prepared.threads ?? null;
+      return { ...toPictureGrid(model, cells, W, H), autoH, analysis, ...(p.source === 'weaving' ? { threads } : {}) };
     });
   }
 
@@ -216,6 +222,41 @@ export function createBuilder(
   }
 
   return Object.assign(buildPicture, { forget, clear: () => (prepared.clear(), models.clear()) });
+}
+
+/** The suggested crop reads the whole picture at this size on the long side. */
+export const SUGGEST_SIDE = 640;
+
+/**
+ * `suggestWeavingCrop` for a stored picture: the whole picture sampled at `SUGGEST_SIDE`
+ * on the long side, then read by the engine. One result per picture is kept.
+ */
+export function createCropSuggester(sampleSource: (uri: string, W: number, H: number, crop?: CropRect | null) => Promise<Float32Array>) {
+  const cache = new LruCache<Promise<SuggestedCrop>>(SAMPLE_CACHE_SIZE);
+
+  function suggest(uri: string, imageW: number, imageH: number): Promise<SuggestedCrop> {
+    const key = `${imageW}x${imageH}|${uri}`;
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const pending = guarded(async () => {
+      if (!uri || !(imageW > 0) || !(imageH > 0)) throw new PictureError('unreadable');
+      const { width: W, height: H } = fitWithin(imageW, imageH, SUGGEST_SIDE);
+      const px = await sampleSource(uri, W, H, null);
+      await nextMacrotask();
+      return suggestWeavingCrop(px, W, H);
+    });
+    cache.set(key, pending);
+    pending.catch(() => {
+      if (cache.get(key) === pending) cache.delete(key);
+    });
+    return pending;
+  }
+
+  function forget(uri: string): void {
+    cache.deleteWhere((key) => key.endsWith(`|${uri}`));
+  }
+
+  return Object.assign(suggest, { forget, clear: () => cache.clear() });
 }
 
 /** Longest side scaled down to `max`; never scaled up. Mirrors the reference's rounding. */

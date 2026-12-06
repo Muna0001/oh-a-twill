@@ -1,5 +1,5 @@
 export * from './types';
-export { useProjects, useProjectList, useProject, configureProjectFiles, PROJECTS_VERSION } from './projects';
+export { useProjects, useProjectList, useProject, configureProjectFiles, NEW_ROWS_PER_WARP, PROJECTS_VERSION } from './projects';
 export type {
   ProjectsState,
   ProjectsData,
