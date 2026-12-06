@@ -166,7 +166,7 @@ export interface WovenTextureOptions {
  *   pattern); each bump is lit on top and shaded below and towards its rim, with shadow
  *   between bumps (the warp shows there in the top band only: weft-faced weaving covers
  *   the warp);
- * - an orange field with a green block in the middle and a cream row near the top;
+ * - an orange field with a green block in the middle and a cream band near the top (two rows: a pass and its return);
  * - light falling off from the top left (about 1.15x to 0.85x);
  * - outside the panel, a plain background (mottled), and optionally a fringe of
  *   strands hanging straight down below it.
@@ -189,7 +189,7 @@ export function wovenTexture(opts: WovenTextureOptions = {}): TestImage {
   const jitter = new Float32Array(4096).map(() => 0.9 + rnd() * 0.2);
   const colourAt = (u: number, v: number): readonly number[] => {
     // u, v: 0..1 inside the panel.
-    if (v > 0.06 && v < 0.06 + 1.2 / rows) return WEFT.cream;
+    if (v > 0.06 && v < 0.06 + 2.2 / rows) return WEFT.cream;
     if (u > 0.3 && u < 0.7 && v > 0.3 && v < 0.85) return WEFT.green;
     return WEFT.orange;
   };

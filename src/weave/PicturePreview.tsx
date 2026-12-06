@@ -81,7 +81,7 @@ export function PicturePreview({ pic, currentRow, onJump, maxHeight, rowsPerWarp
         lines={cell >= PREVIEW_CELL.zoomMin}
         highlightRow={finished ? undefined : yCurrent}
         dimRows={dimRows}
-        dimOpacity={0.65}
+        dimOpacity={0.8}
         onPressRow={pressRow}
         rowLabel={rowLabel}
         accessibilityLabel={weaveCopy.previewLabel}

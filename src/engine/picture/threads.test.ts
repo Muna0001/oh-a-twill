@@ -28,7 +28,7 @@ const near = (m: PictureModel, rgb: readonly number[], tol = 0.08) => paletteDis
 const flower = (): TestImage => ({ W: 480, H: 620, px: makePixels('flower', 480, 620) });
 
 describe('estimateThreads', () => {
-  // Weft-faced bump grids (two colour blocks, a cream row, light falling off) at a 1024 px size.
+  // Weft-faced bump grids (two colour blocks, a cream band, light falling off) at a 1024 px size.
   const cases: [number, number][] = [
     [24, 1.5],
     [20, 1],
@@ -83,8 +83,10 @@ describe('estimateThreads', () => {
 
   test('snaps the ratio to the row density settings', () => {
     expect(snapDensity(0.8)).toBe(1);
-    expect(snapDensity(1.2)).toBe(1);
-    expect(snapDensity(1.3)).toBe(1.5);
+    expect(snapDensity(1.1)).toBe(1);
+    expect(snapDensity(1.2)).toBe(1.25);
+    expect(snapDensity(1.3)).toBe(1.25);
+    expect(snapDensity(1.4)).toBe(1.5);
     expect(snapDensity(1.8)).toBe(2);
     expect(snapDensity(2.6)).toBe(2);
   });
@@ -106,6 +108,22 @@ describe('suggestWeavingCrop', () => {
     expect(inter / (c.w * c.h + panel.w * panel.h - inter)).toBeGreaterThan(0.6);
     expect(c.y + c.h).toBeLessThan(panel.y + panel.h + 0.05);
     expect(s.threads.warps).not.toBeNull();
+  });
+
+  // Each edge of the suggestion lands on the panel's woven edge (within 3% of the picture).
+  test.each([
+    [{ x: 0.15, y: 0.1, w: 0.7, h: 0.55 }, true],
+    [{ x: 0.1, y: 0.2, w: 0.6, h: 0.5 }, true],
+    [{ x: 0.2, y: 0.15, w: 0.6, h: 0.6 }, false],
+    [{ x: 0.25, y: 0.3, w: 0.5, h: 0.4 }, true],
+  ])('puts each edge on the woven edge of %o (fringe %s)', (p, fringe) => {
+    const t = wovenTexture({ W: 600, H: 800, panel: p, warps: 24, rowsPerWarp: 1.5, fringe });
+    const c = suggestWeavingCrop(t.px, t.W, t.H).crop!;
+    expect(c).not.toBeNull();
+    expect(Math.abs(c.x - p.x)).toBeLessThan(0.03);
+    expect(Math.abs(c.x + c.w - (p.x + p.w))).toBeLessThan(0.03);
+    expect(Math.abs(c.y - p.y)).toBeLessThan(0.03);
+    expect(Math.abs(c.y + c.h - (p.y + p.h))).toBeLessThan(0.03);
   });
 
   test('offers nothing on a flat picture', () => {

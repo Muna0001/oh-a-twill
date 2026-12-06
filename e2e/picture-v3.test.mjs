@@ -10,7 +10,7 @@ const T = { timeout: 120_000 };
 /**
  * A photo of a weft-faced weaving, imitated (the engine's `wovenTexture` test image):
  * oval bumps one warp wide over every other warp, the next row's over the warps between,
- * lit on top and shaded below; an orange field with a green block and a cream row; light
+ * lit on top and shaded below; an orange field with a green block and a two-row cream band; light
  * falling off to the bottom right.
  */
 function wovenPng(W, H, warps, rowsPerWarp) {
@@ -26,7 +26,7 @@ function wovenPng(W, H, warps, rowsPerWarp) {
   const ORANGE = [205, 118, 80];
   const GREEN = [98, 140, 76];
   const CREAM = [234, 222, 200];
-  const colourAt = (u, v) => (v > 0.06 && v < 0.06 + 1.2 / rows ? CREAM : u > 0.3 && u < 0.7 && v > 0.3 && v < 0.85 ? GREEN : ORANGE);
+  const colourAt = (u, v) => (v > 0.06 && v < 0.06 + 2.2 / rows ? CREAM : u > 0.3 && u < 0.7 && v > 0.3 && v < 0.85 ? GREEN : ORANGE);
   return png(W, H, (x, y) => {
     const ry = y / q;
     const ux = x / p;

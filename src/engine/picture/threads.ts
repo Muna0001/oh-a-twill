@@ -17,6 +17,7 @@
  *
  * Pure and deterministic.
  */
+import { deltaE, rgbToOklab } from './oklab';
 import { boxBlur } from './resample';
 import type { CropRect } from './v2';
 
@@ -33,8 +34,13 @@ export const THREADS = {
    * the bumps repeat every two warps. Checked on the owner's photo: 2 gives its 24 warps.
    */
   warpsPerRepeat: 2,
-  /** Profiles are cut into segments this many to a side; the longest repeat looked for is half a segment. */
-  segments: 2,
+  /**
+   * Profiles are cut into segments this many to a side (across, down); the longest repeat
+   * looked for is half a segment. Down, one segment the whole height: a photo taken at a
+   * slant has rows closer together at one end, and the whole height averages them (half
+   * heights read the long end's pitch and undercount the owner's panel by about 2 rows).
+   */
+  segments: [2, 1] as readonly number[],
   /**
    * The repeat across is read on strips this many pixels thick (thinner than a row, so each
    * stays in one row's bumps), one every `stripStride` pixels. The rows are then read on
@@ -44,8 +50,11 @@ export const THREADS = {
   stripStride: 4,
   /** Below this the estimate says nothing (warps and rows null). */
   minConfidence: 0.15,
-  /** Row density settings the raw ratio snaps to. */
-  densitySteps: [1, 1.5, 2] as readonly number[],
+  /**
+   * Row density settings the raw ratio snaps to. 1.25 is there because the owner's photo
+   * reads 1.2–1.3: with only 1 and 1.5, which way it snapped was down to noise.
+   */
+  densitySteps: [1, 1.25, 1.5, 2] as readonly number[],
   /** Periodicity map: the neighbourhood, in rows. */
   mapRadius: 2.5,
   /** Suggested crop: pixels scoring at least this share of the high (98th percentile) score are woven. */
@@ -55,6 +64,20 @@ export const THREADS = {
    * suggestion (start from the whole picture).
    */
   cropConfidence: 0.15,
+  /**
+   * Edges of the suggested crop (`refineEdges`): the periodicity map is smoothed over a few
+   * rows, so its area stops short of the woven edge. A side moves out while a strip one row
+   * pitch wide keeps the colour of the strip just inside it (ΔE_OK under `edgeColor`). The
+   * top and bottom move out (or in) to the last row whose texture runs across (vertical
+   * change at least the woven area's median times horizontal change, and at least
+   * `edgeAcross`), bridging up to `edgeGap` pitches of other rows (a band of a different
+   * weave), and then back half a pitch, since the test reads half a pitch each way. Each
+   * side moves at most `edgeReach` of the picture.
+   */
+  edgeColor: 0.065,
+  edgeAcross: 1.1,
+  edgeGap: 3,
+  edgeReach: 0.15,
   /** Tiles agree on their repeats when both periods are within this share of each other. */
   tileAgreement: 0.2,
 } as const;
@@ -184,15 +207,28 @@ export function firstRepeat(r: Float64Array, min: number): Repeat | null {
   return { period: peak + shift, strength: M.max(0, M.min(1, (b - r[dip]) / 2)) };
 }
 
-/** `firstRepeat` of `profileAutocorrelation` along an axis, with segments of `THREADS.segments` to the side. */
+/** `firstRepeat` of `profileAutocorrelation` along an axis, with `THREADS.segments` segments to the side. */
 function repeatAlong(lum: Float32Array, w: number, h: number, axis: 0 | 1, strip: number, stride: number): Repeat | null {
-  const seg = M.max(THREADS.minPitch * 8, (axis === 0 ? w : h) / THREADS.segments);
+  const seg = M.max(THREADS.minPitch * 8, (axis === 0 ? w : h) / THREADS.segments[axis]);
   const rep = firstRepeat(profileAutocorrelation(lum, w, h, axis, strip, seg, seg / 2, stride), THREADS.minPitch);
   if (!rep) return null;
-  // Strength, again with each profile's moving average one period long taken off: that
-  // keeps all of the repeat and drops colour areas and light, which would dilute it.
-  const P = rep.period;
-  const r = profileAutocorrelation(lum, w, h, axis, strip, seg, M.ceil(P) + 1, stride, P / 2);
+  // Again with each profile's moving average one period long taken off: that keeps all of
+  // the repeat and drops colour areas and light, which would dilute it (the strength) and,
+  // down the picture, pull the peak short (bands of colour a few rows deep). Down, the row
+  // pitch is the highest peak of this one near the first reading.
+  let P = rep.period;
+  const r = profileAutocorrelation(lum, w, h, axis, strip, seg, M.ceil(P * 1.25) + 1, stride, P / 2);
+  if (axis === 1) {
+    let best = -1;
+    for (let l = M.max(2, M.floor(P * 0.75)); l < r.length - 1; l++) if (r[l] >= r[l - 1] && r[l] > r[l + 1] && (best < 0 || r[l] > r[best])) best = l;
+    if (best > 0) {
+      const a = r[best - 1];
+      const b = r[best];
+      const c = r[best + 1];
+      const den = a - 2 * b + c;
+      P = best + (den < 0 ? M.max(-0.5, M.min(0.5, (0.5 * (a - c)) / den)) : 0);
+    }
+  }
   const at = (l: number): number => {
     const i = M.floor(l);
     const f = l - i;
@@ -412,6 +448,90 @@ function agreedTile(lum: Float32Array, W: number, H: number, share: number): { x
   return best ? { x: best.x, y: best.y } : null;
 }
 
+/** The rectangle `rect` moved out to the woven edges (see `THREADS.edgeColor`). `py`: the row pitch. */
+function refineEdges(px: Float32Array, lum: Float32Array, W: number, H: number, rect: CropRect, py: number): CropRect {
+  let x0 = M.round(rect.x * W);
+  let x1 = M.round((rect.x + rect.w) * W);
+  let y0 = M.round(rect.y * H);
+  let y1 = M.round((rect.y + rect.h) * H);
+  const P = M.max(2, M.round(py));
+  const step = M.max(1, M.round(P / 2));
+  const reachX = M.round(THREADS.edgeReach * W);
+  const reachY = M.round(THREADS.edgeReach * H);
+
+  // Sides: mean colour of each column over the rows of the rect.
+  const colSum = new Float64Array(W * 3);
+  for (let y = y0; y < y1; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = (y * W + x) * 3;
+      colSum[x * 3] += px[o];
+      colSum[x * 3 + 1] += px[o + 1];
+      colSum[x * 3 + 2] += px[o + 2];
+    }
+  }
+  const stripLab = (a: number, b: number): number[] => {
+    const lo = M.max(0, a);
+    const hi = M.min(W, b);
+    const c = [0, 0, 0];
+    for (let x = lo; x < hi; x++) for (let k = 0; k < 3; k++) c[k] += colSum[x * 3 + k];
+    const n = M.max(1, (hi - lo) * (y1 - y0));
+    return rgbToOklab([c[0] / n, c[1] / n, c[2] / n]);
+  };
+  const refL = stripLab(x0, x0 + P);
+  const refR = stripLab(x1 - P, x1);
+  let nx0 = x0;
+  while (nx0 - step >= 0 && x0 - (nx0 - step) <= reachX && deltaE(stripLab(nx0 - step, nx0 - step + P), refL) < THREADS.edgeColor) nx0 -= step;
+  let nx1 = x1;
+  while (nx1 + step <= W && nx1 + step - x1 <= reachX && deltaE(stripLab(nx1 + step - P, nx1 + step), refR) < THREADS.edgeColor) nx1 += step;
+  x0 = nx0;
+  x1 = nx1;
+
+  // Top and bottom: how much the texture runs across, per row (over the new columns).
+  const ex = new Float64Array(H);
+  const ey = new Float64Array(H);
+  for (let y = 1; y < H - 1; y++) {
+    let a = 0;
+    let b = 0;
+    for (let x = M.max(1, x0); x < M.min(W - 1, x1); x++) {
+      const gx = lum[y * W + x + 1] - lum[y * W + x - 1];
+      const gy = lum[(y + 1) * W + x] - lum[(y - 1) * W + x];
+      a += gx * gx;
+      b += gy * gy;
+    }
+    ex[y] = a;
+    ey[y] = b;
+  }
+  const half = step;
+  const across = (y: number): number => {
+    let a = 0;
+    let b = 0;
+    for (let k = -half; k <= half; k++) {
+      const yy = M.min(H - 2, M.max(1, y + k));
+      a += ex[yy];
+      b += ey[yy];
+    }
+    return b / M.max(a, 1e-12);
+  };
+  const inside: number[] = [];
+  for (let y = y0; y < y1; y++) inside.push(across(y));
+  const threshold = M.max(THREADS.edgeAcross, quantile(inside, 0.5));
+  const woven = (y: number): boolean => across(y) >= threshold;
+  const gap = P * THREADS.edgeGap;
+  const edge = (start: number, dir: 1 | -1): number => {
+    // Grow: the farthest woven row reachable in hops of at most `gap` rows.
+    let last = woven(start) ? start : null;
+    for (let e = start + dir; e >= 0 && e < H && M.abs(e - start) <= reachY && M.abs(e - (last ?? start)) <= gap; e += dir) if (woven(e)) last = e;
+    if (last !== null) return last;
+    // Nothing woven out there: shrink to the first woven row inside.
+    let e = start;
+    while (M.abs(e - start) < reachY && e - dir >= 0 && e - dir < H && !woven(e)) e -= dir;
+    return e;
+  };
+  y0 = M.min(y1 - 1, edge(y0, -1) + half);
+  y1 = M.max(y0 + 1, edge(y1 - 1, 1) + 1 - half);
+  return { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H };
+}
+
 /**
  * The rectangle that holds the woven area of a photo of a weaving, leaving out the
  * fringe, loops, hand and room: the repeats are read on the most regular tile, each
@@ -419,7 +539,7 @@ function agreedTile(lum: Float32Array, W: number, H: number, share: number): { x
  * largest connected area scoring at least `THREADS.mapThreshold` of the high (98th
  * percentile) score is taken, without its thin spurs (rows and columns holding less than
  * a quarter of its typical extent). Run twice: the second pass reads the repeats inside
- * the first rectangle. The crop is null when unsure, or when the area is a sliver or
+ * the first rectangle; its edges are then moved out to the woven edge (`refineEdges`). The crop is null when unsure, or when the area is a sliver or
  * nearly the whole photo. `confidence` is the regularity of the strongest tile.
  */
 export function suggestWeavingCrop(px: Float32Array, W: number, H: number): WeavingCrop {
@@ -464,6 +584,7 @@ export function suggestWeavingCrop(px: Float32Array, W: number, H: number): Weav
     const inner = readRepeats(luminance(px, W, x0, y0, w, h), w, h);
     if (inner.x && inner.y) reps = { x: inner.x, y: inner.y };
   }
+  if (rect && reps) rect = refineEdges(px, lum, W, H, rect, reps.y.period);
   const area = rect ? rect.w * rect.h : 0;
   // A sliver is not the weaving; nearly all of the photo is as good as no crop.
   const crop = rect && confidence >= THREADS.cropConfidence && area > 0.04 && area < 0.9 ? rect : null;

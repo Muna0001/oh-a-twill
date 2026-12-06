@@ -87,6 +87,9 @@ export const V2 = {
   shadeTolerance: 0.05,
   /** ...and the darker one's lightness is at least this share of the lighter one's. */
   shadeRatio: 0.6,
+  /** Weaving mode: swatches are the median of each yarn's pixels between these lightness percentiles. */
+  weavingDisplayFrom: 0.6,
+  weavingDisplayTo: 0.9,
 } as const;
 
 /** The same fixed-seed generator as v1's k-means (mulberry32, seed 1234567). */
@@ -976,10 +979,15 @@ export function displayColors(model: PictureModel): Float32Array {
       idx.push(i);
     }
     const sortedL = Float32Array.from(Ls).sort();
-    const midL = sortedL[sortedL.length >> 1];
+    // Picture mode: the lit half. Weaving mode: the middle-to-lit pixels (60th to 90th
+    // percentile of lightness), leaving out the shade and the sheen on the yarn's top,
+    // which is pale and grey.
+    const weaving = !!model.prepared.weaving;
+    const lo = sortedL[M.floor((sortedL.length - 1) * (weaving ? V2.weavingDisplayFrom : 0.5))];
+    const hi = weaving ? sortedL[M.floor((sortedL.length - 1) * V2.weavingDisplayTo)] : Infinity;
     const chans: number[][] = [[], [], []];
     for (const i of idx) {
-      if (lab[i * 3] < midL) continue;
+      if (lab[i * 3] < lo || lab[i * 3] > hi) continue;
       chans[0].push(lab[i * 3]);
       chans[1].push(lab[i * 3 + 1]);
       chans[2].push(lab[i * 3 + 2]);
