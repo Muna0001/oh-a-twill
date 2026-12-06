@@ -30,6 +30,8 @@ export const weaveCopy = {
   jumpToRow: (row: number): string => `Jump to row ${row}`,
   drawdownLabel: 'Drawdown',
   previewLabel: 'Woven preview',
+  previewZoom: 'Zoom in',
+  previewFit: 'Fit to width',
   rowValue: (row: number): string => `Row ${row}`,
   stripLabel: 'Row picture',
   tilePreviewLabel: 'Woven preview',

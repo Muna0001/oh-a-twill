@@ -170,6 +170,9 @@ export function useAvailableWidth(): [number, (e: LayoutChangeEvent) => void] {
   return [measured ?? guess, onLayout];
 }
 
+/** Below this cell size the current-row frame is drawn outside the row. */
+const SMALL_CELL = 6;
+
 /** Whole-pixel cell size that fits `cols` cells (and their gaps) into `width`. */
 export function fitCell(width: number, cols: number, gap: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.floor((width - (cols - 1) * gap) / cols)));
@@ -198,7 +201,7 @@ const GridBody = memo(function GridBody({ cols, rows, colorAt, cell, gap = 0, hi
       testID={testID}
       accessibilityRole={onPressRow ? undefined : 'image'}
       accessibilityLabel={onPressRow ? undefined : accessibilityLabel}
-      style={{ width, height, overflow: 'hidden' }}>
+      style={{ width, height, overflow: cell < SMALL_CELL ? 'visible' : 'hidden' }}>
       {bands.map((b) => (
         <Band key={b.y0} y0={b.y0} y1={b.y1} cols={cols} cell={cell} gap={gap} colorAt={colorAt} dimMask={b.dimMask} dimOpacity={dimOpacity} lines={lines} />
       ))}
@@ -206,7 +209,12 @@ const GridBody = memo(function GridBody({ cols, rows, colorAt, cell, gap = 0, hi
         <View
           testID={testID ? `${testID}-mark` : undefined}
           pointerEvents="none"
-          style={{ position: 'absolute', left: 0, top: highlightRow * pitch, width, height: cell, borderWidth: 2, borderColor: theme.colors.papaya, borderRadius: Math.min(theme.radii.frame, cell / 2) }}
+          // Rows under 6 px are framed from outside, so the frame does not cover the row.
+          style={
+            cell < SMALL_CELL
+              ? { position: 'absolute', left: 0, top: highlightRow * pitch - 2, width, height: cell + 4, borderWidth: 2, borderColor: theme.colors.papaya }
+              : { position: 'absolute', left: 0, top: highlightRow * pitch, width, height: cell, borderWidth: 2, borderColor: theme.colors.papaya, borderRadius: Math.min(theme.radii.frame, cell / 2) }
+          }
         />
       ) : null}
       {onPressRow ? (

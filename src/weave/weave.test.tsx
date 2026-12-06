@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { TWILL, picRowInfo, rowInfo, stats, type ColorKey, type PaletteColor, type PatternSetup, type PictureGrid, type Structure } from '@/engine';
 
-import { DirectionPill, Drawdown, EdgeTip, GridView, MathPanel, PicturePreview, PictureStrip, RepeatChips, RepeatList, SectionChips, StepChips, StripScroller, TilePreview, WarpNumbers, WarpStrip, WeaveGallery } from './index';
+import { DirectionPill, Drawdown, EdgeTip, GridView, MathPanel, PicturePreview, previewCell, PictureStrip, RepeatChips, RepeatList, SectionChips, StepChips, StripScroller, TilePreview, WarpNumbers, WarpStrip, WeaveGallery } from './index';
 
 const A: ColorKey = 0;
 const B: ColorKey = 1;
@@ -181,6 +181,36 @@ describe('PicturePreview', () => {
     expect(onJump).toHaveBeenLastCalledWith(3);
     await fireEvent.press(screen.getByTestId('pv-press'), { nativeEvent: { locationY: 2.5 * cell } });
     expect(onJump).toHaveBeenLastCalledWith(1);
+  });
+
+  it('fits the width: cells shrink to 2 px so every warp shows at once; zoomed keeps 6 px and up', () => {
+    // A 390 pt phone leaves about 278 px for the grid.
+    expect(previewCell(278, 24, false)).toBe(11);
+    expect(previewCell(278, 104, false)).toBe(2);
+    expect(previewCell(278, 120, false)).toBe(2);
+    expect(previewCell(278, 104, true)).toBe(6);
+    expect(previewCell(278, 4, false)).toBe(28);
+    expect(previewCell(1000, 120, false)).toBe(8);
+    for (const W of [24, 60, 104, 120]) expect(W * previewCell(278, W, false)).toBeLessThanOrEqual(278);
+  });
+
+  it('a wide picture fits its well, frames the current row from outside, and can zoom in', async () => {
+    const W = 120;
+    const H = 10;
+    const wide: PictureGrid = { W, H, grid: new Uint8Array(W * H).map((_, i) => i % 2), palette };
+    const onJump = jest.fn();
+    await render(<PicturePreview testID="pv" pic={wide} currentRow={3} onJump={onJump} />);
+    const mark = screen.getByTestId('pv-mark');
+    const cell = (mark.props.style.height as number) - 4;
+    expect(cell).toBeLessThan(6);
+    expect(mark).toHaveStyle({ top: (H - 3) * cell - 2 });
+    // A tap maps to the row under it, even at a couple of pixels a row.
+    await fireEvent.press(screen.getByTestId('pv-press'), { nativeEvent: { locationY: (H - 5) * cell + cell / 2 } });
+    expect(onJump).toHaveBeenLastCalledWith(5);
+    await fireEvent.press(screen.getByText('Zoom in'));
+    expect(screen.getByTestId('pv-mark').props.style.height).toBeGreaterThanOrEqual(6);
+    await fireEvent.press(screen.getByText('Fit to width'));
+    expect(screen.getByTestId('pv-mark').props.style.height).toBe(cell + 4);
   });
 
   it('outlines nothing when finished', async () => {
